@@ -1,4 +1,4 @@
-AWSTemplateFormatVersion: "2010-09-09"
+﻿AWSTemplateFormatVersion: "2010-09-09"
 Description: >
   FinLogix Austral SpA - Plataforma Multi-AZ Resiliente DevSecOps (LogixPortal + LogixPay-API).
   VPC 10.20.0.0/16 en 2 AZs, ALB publico, nodos en subredes privadas con Security Groups encadenados,
@@ -208,6 +208,11 @@ Resources:
       GroupDescription: "Security Group encadenado para nodos de aplicacion; solo acepta trafico desde ALBSecurityGroup"
       VpcId: !Ref FinLogixVPC
       SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+          Description: "PRUEBA 1 INSEGURA - SSH expuesto a Internet (debe ser bloqueado por Checkov)"
         - IpProtocol: tcp
           FromPort: 8080
           ToPort: 8080
