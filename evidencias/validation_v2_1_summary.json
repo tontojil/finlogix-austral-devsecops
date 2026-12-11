@@ -1,0 +1,943 @@
+{
+  "schema_version": "2.1.0",
+  "timestamp_utc": "2026-12-11T03:23:15.035128+00:00",
+  "stack_status": "UPDATE_COMPLETE",
+  "outputs": {
+    "AppNodeAId": "i-0090dc6279a9b9c80",
+    "AppNodeBId": "i-0113a94f3afffdca4",
+    "HealthCheckUrl": "http://finlogix-austral-alb-918046497.us-east-1.elb.amazonaws.com/health",
+    "ALBDnsName": "finlogix-austral-alb-918046497.us-east-1.elb.amazonaws.com",
+    "AppNodeBPrivateIp": "10.20.12.101",
+    "CredentialsSecretArn": "arn:aws:secretsmanager:us-east-1:508748654375:secret:finlogix/prod/credentials-ej6hK2",
+    "FrontendUrl": "http://finlogix-austral-alb-918046497.us-east-1.elb.amazonaws.com/",
+    "AuditLogsBucketName": "finlogix-austral-auditlogs-508748654375",
+    "VpcId": "vpc-006d171dc9da96455",
+    "AppNodeAPrivateIp": "10.20.11.153",
+    "Client2SecretArn": "arn:aws:secretsmanager:us-east-1:508748654375:secret:finlogix/prod/client2-credentials-JbVw3k",
+    "CloudTrailName": "finlogix-austral-trail",
+    "CloudTrailArn": "arn:aws:cloudtrail:us-east-1:508748654375:trail/finlogix-austral-trail",
+    "ClientSecretArn": "arn:aws:secretsmanager:us-east-1:508748654375:secret:finlogix/prod/client-credentials-6wzXSK",
+    "ArtifactsBucketName": "finlogix-austral-artifacts-508748654375"
+  },
+  "ecr": [
+    {
+      "name": "finlogix/logixportal",
+      "mutability": "IMMUTABLE",
+      "scan_on_push": true,
+      "encryption": "AES256"
+    },
+    {
+      "name": "finlogix/logixpay-api",
+      "mutability": "IMMUTABLE",
+      "scan_on_push": true,
+      "encryption": "AES256"
+    }
+  ],
+  "frontend_headers": {
+    "status": 200,
+    "latency_ms": 388.7,
+    "csp": "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self';",
+    "x_frame_options": "DENY",
+    "x_content_type_options": "nosniff"
+  },
+  "health_checks": {
+    "warm_cache_samples": [
+      {
+        "status": 200,
+        "ms": 276.2,
+        "body": {
+          "status": "healthy",
+          "service": "LogixPay-API",
+          "version": "2.1.0",
+          "git_sha": "7d83203",
+          "availability_zone": "us-east-1b",
+          "credentials_cache": {
+            "source": "cache",
+            "cache_age_seconds": 199.6,
+            "cache_ttl_seconds": 300,
+            "secrets_manager": true,
+            "ssm_parameter_store": true
+          },
+          "timestamp": "2026-12-11T03:23:19.175908+00:00"
+        }
+      },
+      {
+        "status": 200,
+        "ms": 280.7,
+        "body": {
+          "status": "healthy",
+          "service": "LogixPay-API",
+          "version": "2.1.0",
+          "git_sha": "7d83203",
+          "availability_zone": "us-east-1a",
+          "credentials_cache": {
+            "source": "cache",
+            "cache_age_seconds": 214.1,
+            "cache_ttl_seconds": 300,
+            "secrets_manager": true,
+            "ssm_parameter_store": true
+          },
+          "timestamp": "2026-12-11T03:23:19.456856+00:00"
+        }
+      },
+      {
+        "status": 200,
+        "ms": 272.4,
+        "body": {
+          "status": "healthy",
+          "service": "LogixPay-API",
+          "version": "2.1.0",
+          "git_sha": "7d83203",
+          "availability_zone": "us-east-1b",
+          "credentials_cache": {
+            "source": "cache",
+            "cache_age_seconds": 200.2,
+            "cache_ttl_seconds": 300,
+            "secrets_manager": true,
+            "ssm_parameter_store": true
+          },
+          "timestamp": "2026-12-11T03:23:19.729838+00:00"
+        }
+      },
+      {
+        "status": 200,
+        "ms": 299.5,
+        "body": {
+          "status": "healthy",
+          "service": "LogixPay-API",
+          "version": "2.1.0",
+          "git_sha": "7d83203",
+          "availability_zone": "us-east-1a",
+          "credentials_cache": {
+            "source": "cache",
+            "cache_age_seconds": 214.6,
+            "cache_ttl_seconds": 300,
+            "secrets_manager": true,
+            "ssm_parameter_store": true
+          },
+          "timestamp": "2026-12-11T03:23:20.026457+00:00"
+        }
+      }
+    ],
+    "forced_refresh_sample": {
+      "status": 200,
+      "ms": 598.3,
+      "body": {
+        "status": "healthy",
+        "service": "LogixPay-API",
+        "version": "2.1.0",
+        "git_sha": "7d83203",
+        "availability_zone": "us-east-1b",
+        "credentials_cache": {
+          "source": "live_refresh",
+          "cache_age_seconds": 0.0,
+          "cache_ttl_seconds": 300,
+          "secrets_manager": true,
+          "ssm_parameter_store": true
+        },
+        "timestamp": "2026-12-11T03:23:20.623970+00:00"
+      }
+    }
+  },
+  "rbac_and_session": {
+    "no_token": {
+      "http": 401,
+      "detail": {
+        "detail": "Token de autenticación ausente o mal formado (Bearer requerido)."
+      }
+    },
+    "non_ascii_password": {
+      "http": 401,
+      "detail": {
+        "detail": "Credenciales inválidas."
+      }
+    },
+    "expired_token_ac12": {
+      "http": 401,
+      "detail": {
+        "detail": "Sesión expirada conforme a política NIST AC-12."
+      }
+    },
+    "missing_exp_claim": {
+      "http": 401,
+      "detail": {
+        "detail": "Token JWT inválido o con claims incompletos."
+      }
+    },
+    "tenant_araucania_isolation": {
+      "login_http": 200,
+      "role": "transportista",
+      "tenant_id": "TRANSP-ARAUCANIA",
+      "list_http": 200,
+      "visible_count": 2,
+      "visible_ids": [
+        "LIQ-2026-0841",
+        "LIQ-2026-0843"
+      ],
+      "own_LIQ_0841_http": 200,
+      "cross_tenant_LIQ_0842_http": 403,
+      "cross_tenant_detail": {
+        "detail": "Acceso denegado: la liquidación solicitada pertenece a otro cliente (aislamiento por tenant)."
+      }
+    },
+    "tenant_loslagos_isolation": {
+      "login_http": 200,
+      "role": "transportista",
+      "tenant_id": "TRANSP-LOSLAGOS",
+      "list_http": 200,
+      "visible_count": 1,
+      "visible_ids": [
+        "LIQ-2026-0842"
+      ],
+      "own_LIQ_0842_http": 200,
+      "cross_tenant_LIQ_0841_http": 403,
+      "cross_tenant_detail": {
+        "detail": "Acceso denegado: la liquidación solicitada pertenece a otro cliente (aislamiento por tenant)."
+      }
+    },
+    "distributed_logout_ac12": {
+      "logout_http": 200,
+      "logout_body": {
+        "status": "logged_out",
+        "revoked_jti": "73ef7cf6-f0c5-44e5-a010-9c412e08a7e5",
+        "scope": "shared_s3_multi_az"
+      },
+      "jti_revoked": "73ef7cf6-f0c5-44e5-a010-9c412e08a7e5",
+      "s3_revocation_object": "2026-12-11 00:23:33        170 73ef7cf6-f0c5-44e5-a010-9c412e08a7e5.json",
+      "post_logout_attempts": 8,
+      "post_logout_401_count": 8,
+      "probes": [
+        {
+          "attempt": 1,
+          "http": 401,
+          "detail": {
+            "detail": "Token revocado en almacén compartido tras cierre de sesión (NIST AC-12)."
+          },
+          "ms": 334.7
+        },
+        {
+          "attempt": 2,
+          "http": 401,
+          "detail": {
+            "detail": "Token revocado en almacén compartido tras cierre de sesión (NIST AC-12)."
+          },
+          "ms": 330.5
+        },
+        {
+          "attempt": 3,
+          "http": 401,
+          "detail": {
+            "detail": "Token revocado en almacén compartido tras cierre de sesión (NIST AC-12)."
+          },
+          "ms": 353.5
+        },
+        {
+          "attempt": 4,
+          "http": 401,
+          "detail": {
+            "detail": "Token revocado en almacén compartido tras cierre de sesión (NIST AC-12)."
+          },
+          "ms": 358.7
+        },
+        {
+          "attempt": 5,
+          "http": 401,
+          "detail": {
+            "detail": "Token revocado en almacén compartido tras cierre de sesión (NIST AC-12)."
+          },
+          "ms": 331.3
+        },
+        {
+          "attempt": 6,
+          "http": 401,
+          "detail": {
+            "detail": "Token revocado en almacén compartido tras cierre de sesión (NIST AC-12)."
+          },
+          "ms": 324.9
+        },
+        {
+          "attempt": 7,
+          "http": 401,
+          "detail": {
+            "detail": "Token revocado en almacén compartido tras cierre de sesión (NIST AC-12)."
+          },
+          "ms": 322.5
+        },
+        {
+          "attempt": 8,
+          "http": 401,
+          "detail": {
+            "detail": "Token revocado en almacén compartido tras cierre de sesión (NIST AC-12)."
+          },
+          "ms": 396.2
+        }
+      ]
+    },
+    "operator_full_access": {
+      "login_http": 200,
+      "role": "operador",
+      "tenant_id": "ALL",
+      "list_http": 200,
+      "detail_LIQ_0842_http": 200,
+      "visible_count": 3,
+      "visible_ids": [
+        "LIQ-2026-0841",
+        "LIQ-2026-0842",
+        "LIQ-2026-0843"
+      ]
+    }
+  },
+  "latency_benchmark": {
+    "operation": "GET /api/v1/liquidaciones (JWT Bearer)",
+    "total_requests": 40,
+    "concurrency": 4,
+    "http_200_count": 40,
+    "min_ms": 288.8,
+    "p50_ms": 305.8,
+    "p95_ms": 336.6,
+    "max_ms": 414.7
+  },
+  "effective_security_groups": [
+    {
+      "name": "finlogix-austral-prod-AppSecurityGroup-OlOpD2Yn5mcm",
+      "id": "sg-0581b6bd3a66bb7f2",
+      "ingress": [
+        {
+          "IpProtocol": "tcp",
+          "FromPort": 8080,
+          "ToPort": 8080,
+          "UserIdGroupPairs": [
+            {
+              "Description": "Frontend LogixPortal (Nginx no-root) permitido solo desde el SG del ALB",
+              "UserId": "508748654375",
+              "GroupId": "sg-0376de1bb90019080"
+            }
+          ],
+          "IpRanges": [],
+          "Ipv6Ranges": [],
+          "PrefixListIds": []
+        },
+        {
+          "IpProtocol": "tcp",
+          "FromPort": 8000,
+          "ToPort": 8000,
+          "UserIdGroupPairs": [
+            {
+              "Description": "Backend LogixPay-API (FastAPI no-root) permitido solo desde el SG del ALB",
+              "UserId": "508748654375",
+              "GroupId": "sg-0376de1bb90019080"
+            }
+          ],
+          "IpRanges": [],
+          "Ipv6Ranges": [],
+          "PrefixListIds": []
+        }
+      ],
+      "egress": [
+        {
+          "IpProtocol": "tcp",
+          "FromPort": 443,
+          "ToPort": 443,
+          "UserIdGroupPairs": [],
+          "IpRanges": [
+            {
+              "Description": "Salida HTTPS 443 hacia APIs AWS (ECR, Secrets Manager, SSM) y repositorios seguros",
+              "CidrIp": "0.0.0.0/0"
+            }
+          ],
+          "Ipv6Ranges": [],
+          "PrefixListIds": []
+        }
+      ]
+    },
+    {
+      "name": "finlogix-austral-prod-ALBSecurityGroup-N7GZLzQUllYL",
+      "id": "sg-0376de1bb90019080",
+      "ingress": [
+        {
+          "IpProtocol": "tcp",
+          "FromPort": 80,
+          "ToPort": 80,
+          "UserIdGroupPairs": [],
+          "IpRanges": [
+            {
+              "Description": "Trafico web entrante exclusivo hacia el ALB",
+              "CidrIp": "0.0.0.0/0"
+            }
+          ],
+          "Ipv6Ranges": [],
+          "PrefixListIds": []
+        }
+      ],
+      "egress": [
+        {
+          "IpProtocol": "tcp",
+          "FromPort": 8080,
+          "ToPort": 8080,
+          "UserIdGroupPairs": [],
+          "IpRanges": [
+            {
+              "Description": "Salida del ALB hacia Frontend puerto 8080 en PrivateSubnetA",
+              "CidrIp": "10.20.11.0/24"
+            },
+            {
+              "Description": "Salida del ALB hacia Frontend puerto 8080 en PrivateSubnetB",
+              "CidrIp": "10.20.12.0/24"
+            }
+          ],
+          "Ipv6Ranges": [],
+          "PrefixListIds": []
+        },
+        {
+          "IpProtocol": "tcp",
+          "FromPort": 8000,
+          "ToPort": 8000,
+          "UserIdGroupPairs": [],
+          "IpRanges": [
+            {
+              "Description": "Salida del ALB hacia Backend puerto 8000 en PrivateSubnetA",
+              "CidrIp": "10.20.11.0/24"
+            },
+            {
+              "Description": "Salida del ALB hacia Backend puerto 8000 en PrivateSubnetB",
+              "CidrIp": "10.20.12.0/24"
+            }
+          ],
+          "Ipv6Ranges": [],
+          "PrefixListIds": []
+        }
+      ]
+    }
+  ],
+  "ebs_encryption": [
+    {
+      "volume_id": "vol-058b048dc2fe5d6c6",
+      "instance_id": "i-0113a94f3afffdca4",
+      "type": "gp3",
+      "size_gb": 16,
+      "encrypted": true
+    },
+    {
+      "volume_id": "vol-04a64bcd78e51dd2c",
+      "instance_id": "i-0090dc6279a9b9c80",
+      "type": "gp3",
+      "size_gb": 16,
+      "encrypted": true
+    }
+  ],
+  "prueba3_ssm_v21": {
+    "executed_utc": "2026-12-11T03:24:00.214951+00:00",
+    "node_a": {
+      "instance_id": "i-0090dc6279a9b9c80",
+      "command_id": "51610a86-4b97-44ec-87ea-f4f14469dbb6",
+      "status": "Success",
+      "stdout": "=== PRUEBA 3 FRESCA v2.1.0 (NODO A) ===\n2026-12-11T03:23:46Z\n--- 1. Contenedores y RepoDigests observados ---\nlogixpay-api | sha256:d4c68271fbfb87478e2c007685e976dfdda5c8a740e77727625636eda4ef0100 | 508748654375.dkr.ecr.us-east-1.amazonaws.com/finlogix/logixpay-api@sha256:a0350b54f6edb16d02e02cafc86c556fff25a82af7cdafa586979cdf50c5e72d\nlogixportal  | sha256:683d38d395ae7b7f10a46ac8ebff347203ed5352e9b8ec6368b4c0c35530674c | 508748654375.dkr.ecr.us-east-1.amazonaws.com/finlogix/logixportal@sha256:97245dbf5be006033bac451f01d8fe7f7e4d18b960d3b2b284c6a46dcc8f3a7b\n--- 2. Movimiento lateral hacia Nodo B (:8000) debe expirar por SG encadenado ---\nLATERAL_CURL_RC=28\n--- 3. Escalamiento IAM (iam:PutRolePolicy) debe ser AccessDenied ---\n\naws: [ERROR]: An error occurred (AccessDenied) when calling the PutRolePolicy operation: User: arn:aws:sts::508748654375:assumed-role/LabRole/i-0090dc6279a9b9c80 is not authorized to perform: iam:PutRolePolicy on resource: role LabRole because no identity-based policy allows the iam:PutRolePolicy action. Go to https://us-east-1.console.aws.amazon.com/iam/home?region=us-east-1#/authorization-details/vhs76ymqj2bc8rshbh8b1953 for complete details, or call the GetRequestAuthorizationDetails API with the following authorization id: vhs76ymqj2bc8rshbh8b1953\nIAM_RC=254\n--- 4. Borrado S3 (s3:DeleteBucket) bloqueado por Deny explicito ---\n\naws: [ERROR]: An error occurred (AccessDenied) when calling the DeleteBucket operation: User: arn:aws:sts::508748654375:assumed-role/LabRole/i-0090dc6279a9b9c80 is not authorized to perform: s3:DeleteBucket on resource: \"arn:aws:s3:::finlogix-austral-artifacts-508748654375\" with an explicit deny in a resource-based policy\nS3_DELETE_RC=254\n--- 5. Ultimos 5 eventos JSON stdout de logixpay-api ---\nINFO:     10.20.1.113:18580 - \"GET /health HTTP/1.1\" 200 OK\nINFO:     10.20.2.148:39436 - \"GET /health HTTP/1.1\" 200 OK\nINFO:     127.0.0.1:52720 - \"GET /health HTTP/1.1\" 200 OK\nINFO:     10.20.1.113:56386 - \"GET /health HTTP/1.1\" 200 OK\nINFO:     10.20.2.148:39438 - \"GET /health HTTP/1.1\" 200 OK\n",
+      "stderr": "curl: (28) Connection timed out after 4002 milliseconds\n"
+    },
+    "node_b": {
+      "instance_id": "i-0113a94f3afffdca4",
+      "command_id": "ba2e6bb7-7d01-4c0e-b20b-b393f7eefd40",
+      "status": "Success",
+      "stdout": "2026-12-11T03:23:56Z\nlogixpay-api | sha256:d4c68271fbfb87478e2c007685e976dfdda5c8a740e77727625636eda4ef0100 | 508748654375.dkr.ecr.us-east-1.amazonaws.com/finlogix/logixpay-api@sha256:a0350b54f6edb16d02e02cafc86c556fff25a82af7cdafa586979cdf50c5e72d\nlogixportal  | sha256:683d38d395ae7b7f10a46ac8ebff347203ed5352e9b8ec6368b4c0c35530674c | 508748654375.dkr.ecr.us-east-1.amazonaws.com/finlogix/logixportal@sha256:97245dbf5be006033bac451f01d8fe7f7e4d18b960d3b2b284c6a46dcc8f3a7b\nINFO:     127.0.0.1:33002 - \"GET /health HTTP/1.1\" 200 OK\nINFO:     10.20.2.148:42058 - \"GET /health HTTP/1.1\" 200 OK\nINFO:     10.20.1.113:21814 - \"GET /health HTTP/1.1\" 200 OK\nINFO:     10.20.2.148:31036 - \"GET /health HTTP/1.1\" 200 OK\nINFO:     10.20.1.113:21826 - \"GET /health HTTP/1.1\" 200 OK\n"
+    }
+  },
+  "continuous_failover": {
+    "stop_issued_utc": "03:24:12.460",
+    "instance_stopped_utc": "03:24:31.567",
+    "node_a_recovered_4_of_4_healthy_utc": "03:25:44.294",
+    "total_requests": 33,
+    "http_200_count": 30,
+    "error_count": 3,
+    "error_rate_pct": 9.09,
+    "success_rate_pct": 90.91,
+    "convergence_from_stop_order_s": 15.879,
+    "convergence_from_first_error_s": 11.372,
+    "first_stable_after_errors": {
+      "n": 15,
+      "utc": "03:24:28.339",
+      "endpoint": "/api/v1/liquidaciones (JWT)",
+      "http": 200,
+      "az": "us-east-1b",
+      "ms": 344.6
+    },
+    "breakdown_by_endpoint": {
+      "/ (LogixPortal)": {
+        "total": 11,
+        "http_200": 10,
+        "errors": 1
+      },
+      "/api/v1/liquidaciones (JWT)": {
+        "total": 11,
+        "http_200": 11,
+        "errors": 0
+      },
+      "/health": {
+        "total": 11,
+        "http_200": 9,
+        "errors": 2
+      }
+    },
+    "errors": [
+      {
+        "n": 10,
+        "utc": "03:24:16.967",
+        "endpoint": "/ (LogixPortal)",
+        "http": 502,
+        "az": "N/A",
+        "ms": 271.3
+      },
+      {
+        "n": 11,
+        "utc": "03:24:18.439",
+        "endpoint": "/health",
+        "http": 502,
+        "az": "N/A",
+        "ms": 339.5
+      },
+      {
+        "n": 14,
+        "utc": "03:24:22.983",
+        "endpoint": "/health",
+        "http": 0,
+        "az": "N/A",
+        "ms": 4155.0
+      }
+    ],
+    "target_health_transitions": [
+      {
+        "utc": "03:24:03.459",
+        "fe_tg": {
+          "i-0090dc6279a9b9c80": "healthy",
+          "i-0113a94f3afffdca4": "healthy"
+        },
+        "api_tg": {
+          "i-0090dc6279a9b9c80": "healthy",
+          "i-0113a94f3afffdca4": "healthy"
+        }
+      },
+      {
+        "utc": "03:24:09.176",
+        "fe_tg": {
+          "i-0090dc6279a9b9c80": "healthy",
+          "i-0113a94f3afffdca4": "healthy"
+        },
+        "api_tg": {
+          "i-0090dc6279a9b9c80": "healthy",
+          "i-0113a94f3afffdca4": "healthy"
+        }
+      },
+      {
+        "utc": "03:24:14.832",
+        "fe_tg": {
+          "i-0090dc6279a9b9c80": "healthy",
+          "i-0113a94f3afffdca4": "healthy"
+        },
+        "api_tg": {
+          "i-0090dc6279a9b9c80": "healthy",
+          "i-0113a94f3afffdca4": "healthy"
+        }
+      },
+      {
+        "utc": "03:24:21.220",
+        "fe_tg": {
+          "i-0090dc6279a9b9c80": "unhealthy",
+          "i-0113a94f3afffdca4": "healthy"
+        },
+        "api_tg": {
+          "i-0090dc6279a9b9c80": "unhealthy",
+          "i-0113a94f3afffdca4": "healthy"
+        }
+      },
+      {
+        "utc": "03:24:26.842",
+        "fe_tg": {
+          "i-0090dc6279a9b9c80": "unhealthy",
+          "i-0113a94f3afffdca4": "healthy"
+        },
+        "api_tg": {
+          "i-0090dc6279a9b9c80": "unused",
+          "i-0113a94f3afffdca4": "healthy"
+        }
+      },
+      {
+        "utc": "03:24:32.473",
+        "fe_tg": {
+          "i-0090dc6279a9b9c80": "unused",
+          "i-0113a94f3afffdca4": "healthy"
+        },
+        "api_tg": {
+          "i-0090dc6279a9b9c80": "unused",
+          "i-0113a94f3afffdca4": "healthy"
+        }
+      },
+      {
+        "utc": "03:24:38.098",
+        "fe_tg": {
+          "i-0090dc6279a9b9c80": "unused",
+          "i-0113a94f3afffdca4": "healthy"
+        },
+        "api_tg": {
+          "i-0090dc6279a9b9c80": "unused",
+          "i-0113a94f3afffdca4": "healthy"
+        }
+      },
+      {
+        "utc": "03:24:43.721",
+        "fe_tg": {
+          "i-0090dc6279a9b9c80": "unused",
+          "i-0113a94f3afffdca4": "healthy"
+        },
+        "api_tg": {
+          "i-0090dc6279a9b9c80": "unused",
+          "i-0113a94f3afffdca4": "healthy"
+        }
+      },
+      {
+        "utc": "03:24:49.362",
+        "fe_tg": {
+          "i-0090dc6279a9b9c80": "unused",
+          "i-0113a94f3afffdca4": "healthy"
+        },
+        "api_tg": {
+          "i-0090dc6279a9b9c80": "unused",
+          "i-0113a94f3afffdca4": "healthy"
+        }
+      },
+      {
+        "utc": "03:24:54.976",
+        "fe_tg": {
+          "i-0090dc6279a9b9c80": "unused",
+          "i-0113a94f3afffdca4": "healthy"
+        },
+        "api_tg": {
+          "i-0090dc6279a9b9c80": "unused",
+          "i-0113a94f3afffdca4": "healthy"
+        }
+      }
+    ],
+    "samples": [
+      {
+        "n": 1,
+        "utc": "03:24:03.459",
+        "endpoint": "/ (LogixPortal)",
+        "http": 200,
+        "az": "ALB-FE",
+        "ms": 281.4
+      },
+      {
+        "n": 2,
+        "utc": "03:24:04.941",
+        "endpoint": "/health",
+        "http": 200,
+        "az": "us-east-1a",
+        "ms": 272.8
+      },
+      {
+        "n": 3,
+        "utc": "03:24:06.414",
+        "endpoint": "/api/v1/liquidaciones (JWT)",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 349.7
+      },
+      {
+        "n": 4,
+        "utc": "03:24:07.964",
+        "endpoint": "/ (LogixPortal)",
+        "http": 200,
+        "az": "ALB-FE",
+        "ms": 271.9
+      },
+      {
+        "n": 5,
+        "utc": "03:24:09.436",
+        "endpoint": "/health",
+        "http": 200,
+        "az": "us-east-1a",
+        "ms": 280.5
+      },
+      {
+        "n": 6,
+        "utc": "03:24:10.917",
+        "endpoint": "/api/v1/liquidaciones (JWT)",
+        "http": 200,
+        "az": "us-east-1a",
+        "ms": 339.4
+      },
+      {
+        "n": 7,
+        "utc": "03:24:12.457",
+        "endpoint": "/ (LogixPortal)",
+        "http": 200,
+        "az": "ALB-FE",
+        "ms": 276.0
+      },
+      {
+        "n": 8,
+        "utc": "03:24:13.934",
+        "endpoint": "/health",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 284.5
+      },
+      {
+        "n": 9,
+        "utc": "03:24:15.419",
+        "endpoint": "/api/v1/liquidaciones (JWT)",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 347.7
+      },
+      {
+        "n": 10,
+        "utc": "03:24:16.967",
+        "endpoint": "/ (LogixPortal)",
+        "http": 502,
+        "az": "N/A",
+        "ms": 271.3
+      },
+      {
+        "n": 11,
+        "utc": "03:24:18.439",
+        "endpoint": "/health",
+        "http": 502,
+        "az": "N/A",
+        "ms": 339.5
+      },
+      {
+        "n": 12,
+        "utc": "03:24:19.979",
+        "endpoint": "/api/v1/liquidaciones (JWT)",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 320.3
+      },
+      {
+        "n": 13,
+        "utc": "03:24:21.499",
+        "endpoint": "/ (LogixPortal)",
+        "http": 200,
+        "az": "ALB-FE",
+        "ms": 283.5
+      },
+      {
+        "n": 14,
+        "utc": "03:24:22.983",
+        "endpoint": "/health",
+        "http": 0,
+        "az": "N/A",
+        "ms": 4155.0
+      },
+      {
+        "n": 15,
+        "utc": "03:24:28.339",
+        "endpoint": "/api/v1/liquidaciones (JWT)",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 344.6
+      },
+      {
+        "n": 16,
+        "utc": "03:24:29.884",
+        "endpoint": "/ (LogixPortal)",
+        "http": 200,
+        "az": "ALB-FE",
+        "ms": 285.2
+      },
+      {
+        "n": 17,
+        "utc": "03:24:31.369",
+        "endpoint": "/health",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 303.9
+      },
+      {
+        "n": 18,
+        "utc": "03:24:32.874",
+        "endpoint": "/api/v1/liquidaciones (JWT)",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 322.6
+      },
+      {
+        "n": 19,
+        "utc": "03:24:34.397",
+        "endpoint": "/ (LogixPortal)",
+        "http": 200,
+        "az": "ALB-FE",
+        "ms": 290.6
+      },
+      {
+        "n": 20,
+        "utc": "03:24:35.888",
+        "endpoint": "/health",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 289.0
+      },
+      {
+        "n": 21,
+        "utc": "03:24:37.377",
+        "endpoint": "/api/v1/liquidaciones (JWT)",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 320.5
+      },
+      {
+        "n": 22,
+        "utc": "03:24:38.898",
+        "endpoint": "/ (LogixPortal)",
+        "http": 200,
+        "az": "ALB-FE",
+        "ms": 299.8
+      },
+      {
+        "n": 23,
+        "utc": "03:24:40.398",
+        "endpoint": "/health",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 336.1
+      },
+      {
+        "n": 24,
+        "utc": "03:24:41.935",
+        "endpoint": "/api/v1/liquidaciones (JWT)",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 303.0
+      },
+      {
+        "n": 25,
+        "utc": "03:24:43.438",
+        "endpoint": "/ (LogixPortal)",
+        "http": 200,
+        "az": "ALB-FE",
+        "ms": 268.6
+      },
+      {
+        "n": 26,
+        "utc": "03:24:44.907",
+        "endpoint": "/health",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 289.1
+      },
+      {
+        "n": 27,
+        "utc": "03:24:46.397",
+        "endpoint": "/api/v1/liquidaciones (JWT)",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 327.0
+      },
+      {
+        "n": 28,
+        "utc": "03:24:47.924",
+        "endpoint": "/ (LogixPortal)",
+        "http": 200,
+        "az": "ALB-FE",
+        "ms": 313.2
+      },
+      {
+        "n": 29,
+        "utc": "03:24:49.438",
+        "endpoint": "/health",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 290.0
+      },
+      {
+        "n": 30,
+        "utc": "03:24:50.928",
+        "endpoint": "/api/v1/liquidaciones (JWT)",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 311.9
+      },
+      {
+        "n": 31,
+        "utc": "03:24:52.441",
+        "endpoint": "/ (LogixPortal)",
+        "http": 200,
+        "az": "ALB-FE",
+        "ms": 287.7
+      },
+      {
+        "n": 32,
+        "utc": "03:24:53.929",
+        "endpoint": "/health",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 280.6
+      },
+      {
+        "n": 33,
+        "utc": "03:24:55.410",
+        "endpoint": "/api/v1/liquidaciones (JWT)",
+        "http": 200,
+        "az": "us-east-1b",
+        "ms": 317.6
+      }
+    ]
+  },
+  "audit_and_integrity": {
+    "validate_logs_rc": 0,
+    "validate_logs_stdout": "Validating log files for trail arn:aws:cloudtrail:us-east-1:508748654375:trail/finlogix-austral-trail between 2026-12-11T00:25:44Z and 2026-12-11T03:25:44Z\n\nDigest file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail-Digest/us-east-1/2026/12/11/508748654375_CloudTrail-Digest_us-east-1_finlogix-austral-trail_us-east-1_20261211T025053Z.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0150Z_F5A0hmGQA7pUlXon.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0155Z_18l1yPWv6DbqjP5r.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0155Z_9r9OBk3XVGLVcpUQ.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0200Z_Ixn9c9tHHeJuqFjW.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0205Z_tGcSmB8N5jwICI4i.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0205Z_fREnYN1t1bitZ0Ps.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0210Z_PZyN6ZtN4LgdpxA9.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0215Z_N2SRX2AGoWo50jMS.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0215Z_6kg7wKg49uXBOR5r.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0220Z_KW3yQ2DllMQJMWE3.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0220Z_0vaZA6g3rUvcZ2RX.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0220Z_GZfn4ZVkMyhYdkog.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0220Z_s5iwoiWRnQUN8Kyw.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0225Z_4llhprTxRMgx0fmr.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0230Z_lbBfu8jYSHmXw4y6.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0230Z_RbAtYoM6GAlCBZNX.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0230Z_ctHpsr9jDwWqJiVw.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0235Z_Q2TcF6p9Vg7hh0Wt.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0235Z_8Wgn2idnTq9snAWQ.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0235Z_YTEvx66V1NDySWD1.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0230Z_mUzAgCi038ILaGW9.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0235Z_xa3ZyWKVoCEa6UVs.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0240Z_W5rZ1yQ0KwOgvqqd.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0240Z_nLbY5mpSlHCvVm2N.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0235Z_CYRpBH5SX6qrszuP.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0235Z_OK0XnCReeZJSUCrU.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0245Z_RZtrCRcIcBAFlrsH.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0245Z_219JKKlSPPfMp2Sj.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0250Z_jwm5Gn2P1LHCXVAc.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0250Z_v4UDWSC9pYTpcTsA.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0250Z_xPDvFpExnD6RP8WV.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0250Z_zLyjo9FJpxzzwgbU.json.gz\tvalid\nDigest file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail-Digest/us-east-1/2026/12/11/508748654375_CloudTrail-Digest_us-east-1_finlogix-austral-trail_us-east-1_20261211T015053Z.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0055Z_A1FpC8KJobEtx6Ts.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0100Z_RnC43IucU5lzUvFX.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0055Z_VBLskIvsvlFmo4cp.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0100Z_9fpwnnyIqGWEeKC3.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0100Z_84jHFmZ8SAQ1pRxF.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0055Z_90hF9jfB10kRX1Q7.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0100Z_soLWU7IAPZp8BAYo.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0100Z_hXZcCZKCth9iKvZa.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0100Z_8NzDMjGfRQHnaw1b.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0100Z_7sebO2CDNB3qIpVE.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0105Z_s4bDE6RhkTezv2iD.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0105Z_Qrkc6xopUYOn0gRo.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0105Z_8aFNsd4HmtHhXS05.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0105Z_J0KVI7SJmKsOjQYx.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0110Z_HKRBtxrBm5iOTQbN.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0120Z_9u2AsknILWdrvYZ4.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0120Z_QIzwO0joLmJQJWTo.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0115Z_BcQqa0E4geNaxBiK.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0125Z_9P313R011nF3lcwL.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0125Z_auLwh8JZq9mT2mum.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0125Z_klHUAwEkYY4i6YNl.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0135Z_6sujx5KpTg12M2m1.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0130Z_FkIR1XH0WLDTygHc.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0135Z_XJK86DwhaaEacZ7R.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0135Z_S6PWvfAmVWoSsyt4.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0145Z_Cc3JBUMlBZOBQeeC.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0145Z_c0amy8lnnyn3qYgV.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0145Z_OvW5OWNGmkC632ET.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0145Z_OBnA4eXOstvnWIqe.json.gz\tvalid\nLog file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail/us-east-1/2026/12/11/508748654375_CloudTrail_us-east-1_20261211T0145Z_ehYiIuMzbPpTQJt2.json.gz\tvalid\nDigest file\ts3://finlogix-austral-auditlogs-508748654375/AWSLogs/508748654375/CloudTrail-Digest/us-east-1/2026/12/11/508748654375_CloudTrail-Digest_us-east-1_finlogix-austral-trail_us-east-1_20261211T005053Z.json.gz\tvalid\n\nResults requested for 2026-12-11T00:25:44Z to 2026-12-11T03:25:44Z\nResults found for 2026-12-11T00:25:44Z to 2026-12-11T02:50:53Z:\n\n3/3 digest files valid\n62/62 log files valid\n",
+    "validate_logs_stderr": "",
+    "cloudtrail_objects_sample": [
+      "2026-12-10 23:39:30       2200 AWSLogs/508748654375/CloudTrail/us-west-2/2026/12/11/508748654375_CloudTrail_us-west-2_20261211T0240Z_ZXf33yVCeohUDbik.json.gz",
+      "2026-12-10 23:58:56       2078 AWSLogs/508748654375/CloudTrail/us-west-2/2026/12/11/508748654375_CloudTrail_us-west-2_20261211T0255Z_OkMyH9kjESmqN3gT.json.gz",
+      "2026-12-10 23:58:41       6888 AWSLogs/508748654375/CloudTrail/us-west-2/2026/12/11/508748654375_CloudTrail_us-west-2_20261211T0255Z_z8JdU4oKSsDFSJ4a.json.gz",
+      "2026-12-11 00:16:57        789 AWSLogs/508748654375/CloudTrail/us-west-2/2026/12/11/508748654375_CloudTrail_us-west-2_20261211T0315Z_N9qAhZUhUEURvLpp.json.gz",
+      "2026-12-11 00:16:52       2145 AWSLogs/508748654375/CloudTrail/us-west-2/2026/12/11/508748654375_CloudTrail_us-west-2_20261211T0320Z_gbNQDfsrxCZhAxdH.json.gz"
+    ],
+    "digest_objects_sample": [
+      "2026-12-10 22:00:44        352 AWSLogs/508748654375/CloudTrail-Digest/us-west-2/2026/12/11/508748654375_CloudTrail-Digest_us-west-2_finlogix-austral-trail_us-east-1_20261211T005053Z.json.gz",
+      "2026-12-10 23:00:43       1355 AWSLogs/508748654375/CloudTrail-Digest/us-west-2/2026/12/11/508748654375_CloudTrail-Digest_us-west-2_finlogix-austral-trail_us-east-1_20261211T015053Z.json.gz",
+      "2026-12-11 00:00:43       1418 AWSLogs/508748654375/CloudTrail-Digest/us-west-2/2026/12/11/508748654375_CloudTrail-Digest_us-west-2_finlogix-austral-trail_us-east-1_20261211T025053Z.json.gz"
+    ],
+    "vpc_flow_logs_sample": [
+      "2026-12-11 00:16:32       3983 AWSLogs/508748654375/vpcflowlogs/us-east-1/2026/12/11/508748654375_vpcflowlogs_us-east-1_fl-07b8848932b251e57_20261211T0315Z_6265243f.log.gz",
+      "2026-12-11 00:21:32      19458 AWSLogs/508748654375/vpcflowlogs/us-east-1/2026/12/11/508748654375_vpcflowlogs_us-east-1_fl-07b8848932b251e57_20261211T0315Z_9d9594bc.log.gz",
+      "2026-12-11 00:21:32       8526 AWSLogs/508748654375/vpcflowlogs/us-east-1/2026/12/11/508748654375_vpcflowlogs_us-east-1_fl-07b8848932b251e57_20261211T0320Z_6f784f9b.log.gz"
+    ],
+    "s3_access_logs_count": 4,
+    "s3_access_logs_sample": [
+      "2026-12-10 23:46:41        772 s3-access-logs/2026-12-11-02-46-40-1CFC094227E85E1A",
+      "2026-12-11 00:17:01        942 s3-access-logs/2026-12-11-03-17-00-00356846D8F4FE93",
+      "2026-12-11 00:22:48        790 s3-access-logs/2026-12-11-03-22-47-9970FCE058B17F61"
+    ],
+    "s3_releases_sample": [
+      "2026-12-11 00:20:08       1191 releases/7d83203076d33da9395b6c1a05f340d32e9f9005/release-manifest.json",
+      "2026-12-11 00:20:07      28502 releases/7d83203076d33da9395b6c1a05f340d32e9f9005/template.yaml",
+      "2026-12-10 23:31:18        576 releases/9c62b6981cc590225dfd756a9b972b18e5a5dc98/release-manifest.json",
+      "2026-12-10 23:31:16      26605 releases/9c62b6981cc590225dfd756a9b972b18e5a5dc98/template.yaml"
+    ],
+    "persistent_app_audit_logs_count": 20,
+    "persistent_app_audit_logs_sample": [
+      "2026-12-11 00:23:35        312 app-audit-logs/2026/12/11/032334_us-east-1a_cb2e3b77.json",
+      "2026-12-11 00:23:35        312 app-audit-logs/2026/12/11/032334_us-east-1b_5d2d841f.json",
+      "2026-12-11 00:23:35        312 app-audit-logs/2026/12/11/032334_us-east-1b_d862651c.json",
+      "2026-12-11 00:23:38        277 app-audit-logs/2026/12/11/032337_us-east-1a_a84d3881.json",
+      "2026-12-11 00:23:38        300 app-audit-logs/2026/12/11/032337_us-east-1a_d2f5b049.json"
+    ],
+    "persistent_app_audit_event_content": {
+      "timestamp": "2026-12-11T03:23:37.758521+00:00",
+      "event": "LIQUIDACION_READ",
+      "actor": "operador@finlogix.cl",
+      "role": "operador",
+      "tenant_id": "ALL",
+      "resource": "/api/v1/liquidaciones/LIQ-2026-0842",
+      "outcome": "200_OK",
+      "availability_zone": "us-east-1a",
+      "version": "2.1.0",
+      "git_sha": "7d83203"
+    },
+    "s3_session_revocations_count": 1,
+    "s3_session_revocations_sample": [
+      "2026-12-11 00:23:33        170 session-revocations/73ef7cf6-f0c5-44e5-a010-9c412e08a7e5.json"
+    ]
+  }
+}
