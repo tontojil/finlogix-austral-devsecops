@@ -235,6 +235,11 @@ Resources:
           ToPort: 80
           CidrIp: 0.0.0.0/0
           Description: "Trafico web entrante exclusivo hacia el ALB"
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+          Description: "Prueba 1 v2.1.0 - SSH abierto intencional para bloqueo Checkov CKV_AWS_24"
       SecurityGroupEgress:
         - IpProtocol: tcp
           FromPort: 8080
