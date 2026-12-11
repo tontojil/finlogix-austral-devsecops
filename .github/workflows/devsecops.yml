@@ -82,25 +82,18 @@ jobs:
       - name: Construir imagen Docker endurecida LogixPay-API (Backend)
         run: docker build -t logixpay-api:ci ./backend
 
+      - name: Instalar Trivy CLI oficial
+        run: |
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
+          trivy --version
+
       - name: Escanear imagen LogixPortal con Trivy (bloquea en CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: "logixportal:ci"
-          format: "table"
-          exit-code: "1"
-          ignore-unfixed: true
-          vuln-type: "os,library"
-          severity: "CRITICAL"
+        run: |
+          trivy image --severity CRITICAL --exit-code 1 --ignore-unfixed --format table logixportal:ci
 
       - name: Escanear imagen LogixPay-API con Trivy (bloquea en CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: "logixpay-api:ci"
-          format: "table"
-          exit-code: "1"
-          ignore-unfixed: true
-          vuln-type: "os,library"
-          severity: "CRITICAL"
+        run: |
+          trivy image --severity CRITICAL --exit-code 1 --ignore-unfixed --format table logixpay-api:ci
 
   # ============================================================================
   # JOB 4: DESPLIEGUE AUTOMATIZADO EN AWS (Solo si los 3 Security Gates pasan)

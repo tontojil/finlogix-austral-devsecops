@@ -513,6 +513,8 @@ Resources:
         skip:
           - id: CKV_AWS_2
             comment: "Listener HTTP 80 por ausencia de dominio DNS publico/ACM en laboratorio AWS Academy; migracion a HTTPS 443 + WAF L7 detallada en Paso 6."
+          - id: CKV_AWS_103
+            comment: "Companion de CKV_AWS_2: TLS v1.2+ requiere certificado ACM con dominio publico (documentado como riesgo residual y mejora prioritaria en Paso 6)."
     Properties:
       LoadBalancerArn: !Ref ApplicationLoadBalancer
       Protocol: HTTP
