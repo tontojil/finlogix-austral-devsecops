@@ -1,8 +1,9 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
-  FinLogix Austral SpA - Plataforma Multi-AZ Resiliente DevSecOps (LogixPortal + LogixPay-API).
-  VPC 10.20.0.0/16 en 2 AZs, ALB publico, nodos en subredes privadas con Security Groups encadenados,
-  contenedores Docker no-root, secretos cifrados en AWS Secrets Manager, S3 cifrado/versionado y CloudTrail.
+  FinLogix Austral SpA - Plataforma Multi-AZ Resiliente DevSecOps v2 (LogixPortal + LogixPay-API).
+  VPC 10.20.0.0/16 en 2 AZs con 2 NAT Gateways (uno por AZ), ALB publico con egress acotado,
+  nodos privados con Security Groups encadenados, contenedores Docker no-root por digest inmutable,
+  secretos cifrados en AWS Secrets Manager, S3 cifrado/versionado y CloudTrail con SourceArn.
 
 Parameters:
   ProjectName:
@@ -20,10 +21,10 @@ Parameters:
     Description: IAM Instance Profile preaprovisionado en AWS Academy Learner Lab.
   FrontendImageUri:
     Type: String
-    Description: URI inmutable en Amazon ECR de la imagen endurecida LogixPortal.
+    Description: URI inmutable con digest sha256 en Amazon ECR para LogixPortal.
   BackendImageUri:
     Type: String
-    Description: URI inmutable en Amazon ECR de la imagen endurecida LogixPay-API.
+    Description: URI inmutable con digest sha256 en Amazon ECR para LogixPay-API.
   SsmIssuerParamName:
     Type: String
     Default: /finlogix/prod/jwt-issuer
@@ -31,11 +32,11 @@ Parameters:
   LatestAmiId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
-    Description: AMI oficial mas reciente de Amazon Linux 2023 (sin IDs hardcodeados).
+    Description: AMI oficial mas reciente de Amazon Linux 2023.
 
 Resources:
   # ============================================================================
-  # 1. RED SEGMENTADA MULTI-AZ (VPC 10.20.0.0/16 en us-east-1a y us-east-1b)
+  # 1. RED SEGMENTADA MULTI-AZ CON REDUNDANCIA DE SALIDA (2 NAT GATEWAYS)
   # ============================================================================
   FinLogixVPC:
     Type: AWS::EC2::VPC
@@ -113,7 +114,7 @@ Resources:
       Domain: vpc
       Tags:
         - Key: Name
-          Value: !Sub "${ProjectName}-nat-eip"
+          Value: !Sub "${ProjectName}-nat-eip-az1a"
 
   NatGateway:
     Type: AWS::EC2::NatGateway
@@ -122,7 +123,25 @@ Resources:
       SubnetId: !Ref PublicSubnetA
       Tags:
         - Key: Name
-          Value: !Sub "${ProjectName}-nat-gw"
+          Value: !Sub "${ProjectName}-nat-gw-az1a"
+
+  NatEIPB:
+    Type: AWS::EC2::EIP
+    DependsOn: VPCGatewayAttachment
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-nat-eip-az1b"
+
+  NatGatewayB:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      AllocationId: !GetAtt NatEIPB.AllocationId
+      SubnetId: !Ref PublicSubnetB
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-nat-gw-az1b"
 
   PublicRouteTable:
     Type: AWS::EC2::RouteTable
@@ -158,7 +177,7 @@ Resources:
       VpcId: !Ref FinLogixVPC
       Tags:
         - Key: Name
-          Value: !Sub "${ProjectName}-private-rt"
+          Value: !Sub "${ProjectName}-private-rt-az1a"
 
   DefaultPrivateRoute:
     Type: AWS::EC2::Route
@@ -173,14 +192,29 @@ Resources:
       SubnetId: !Ref PrivateSubnetA
       RouteTableId: !Ref PrivateRouteTable
 
+  PrivateRouteTableB:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref FinLogixVPC
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-private-rt-az1b"
+
+  DefaultPrivateRouteB:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref PrivateRouteTableB
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGatewayB
+
   PrivateSubnetBRouteAssoc:
     Type: AWS::EC2::SubnetRouteTableAssociation
     Properties:
       SubnetId: !Ref PrivateSubnetB
-      RouteTableId: !Ref PrivateRouteTable
+      RouteTableId: !Ref PrivateRouteTableB
 
   # ============================================================================
-  # 2. SECURITY GROUPS ENCADENADOS (NIST SC-7 - CERO ACCESO DIRECTO A NODOS)
+  # 2. SECURITY GROUPS ENCADENADOS (NIST SC-7 - EGRESS ACOTADO EN ALB Y APP)
   # ============================================================================
   ALBSecurityGroup:
     Type: AWS::EC2::SecurityGroup
@@ -188,9 +222,9 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_260
-            comment: "ALB publico expone puerto 80 HTTP en entorno academico AWS Academy sin dominio ACM personalizado; HTTPS+WAF documentado como mejora Paso 6."
+            comment: "ALB publico expone puerto 80 HTTP en AWS Academy por falta de dominio propio y certificado ACM; migracion HTTPS+WAF en Paso 6."
     Properties:
-      GroupDescription: "Security Group publico del Application Load Balancer FinLogix"
+      GroupDescription: "Security Group publico del ALB FinLogix con egress acotado exclusivamente a subredes privadas"
       VpcId: !Ref FinLogixVPC
       SecurityGroupIngress:
         - IpProtocol: tcp
@@ -198,6 +232,27 @@ Resources:
           ToPort: 80
           CidrIp: 0.0.0.0/0
           Description: "Trafico web entrante exclusivo hacia el ALB"
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          CidrIp: 10.20.11.0/24
+          Description: "Salida del ALB hacia Frontend puerto 8080 en PrivateSubnetA"
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          CidrIp: 10.20.12.0/24
+          Description: "Salida del ALB hacia Frontend puerto 8080 en PrivateSubnetB"
+        - IpProtocol: tcp
+          FromPort: 8000
+          ToPort: 8000
+          CidrIp: 10.20.11.0/24
+          Description: "Salida del ALB hacia Backend puerto 8000 en PrivateSubnetA"
+        - IpProtocol: tcp
+          FromPort: 8000
+          ToPort: 8000
+          CidrIp: 10.20.12.0/24
+          Description: "Salida del ALB hacia Backend puerto 8000 en PrivateSubnetB"
       Tags:
         - Key: Name
           Value: !Sub "${ProjectName}-alb-sg"
@@ -223,33 +278,13 @@ Resources:
           FromPort: 443
           ToPort: 443
           CidrIp: 0.0.0.0/0
-          Description: "Salida HTTPS exclusiva para ECR, Secrets Manager, SSM Session Manager y actualizaciones seguras"
+          Description: "Salida HTTPS 443 hacia APIs AWS (ECR, Secrets Manager, SSM) y repositorios seguros"
       Tags:
         - Key: Name
           Value: !Sub "${ProjectName}-app-sg"
 
-  ALBEgressToFrontend:
-    Type: AWS::EC2::SecurityGroupEgress
-    Properties:
-      GroupId: !Ref ALBSecurityGroup
-      IpProtocol: tcp
-      FromPort: 8080
-      ToPort: 8080
-      DestinationSecurityGroupId: !Ref AppSecurityGroup
-      Description: "Salida del ALB hacia Frontend puerto 8080 en AppSecurityGroup"
-
-  ALBEgressToBackend:
-    Type: AWS::EC2::SecurityGroupEgress
-    Properties:
-      GroupId: !Ref ALBSecurityGroup
-      IpProtocol: tcp
-      FromPort: 8000
-      ToPort: 8000
-      DestinationSecurityGroupId: !Ref AppSecurityGroup
-      Description: "Salida del ALB hacia Backend puerto 8000 en AppSecurityGroup"
-
   # ============================================================================
-  # 3. SECRETOS CIFRADOS, ALMACENAMIENTO S3 ENDURECIDO Y CLOUDTRAIL (NIST IA-5, SC-28, AU-2/AU-12)
+  # 3. SECRETOS CIFRADOS, ALMACENAMIENTO S3 ENDURECIDO Y CLOUDTRAIL
   # ============================================================================
   FinLogixAppSecret:
     Type: AWS::SecretsManager::Secret
@@ -257,13 +292,29 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_149
-            comment: "Se utiliza clave KMS administrada por AWS (aws/secretsmanager) por restriccion de creacion de CMK e IAM en AWS Academy Learner Lab."
+            comment: "Clave KMS administrada por AWS (aws/secretsmanager) por restriccion de creacion de CMK en AWS Academy."
     Properties:
       Name: finlogix/prod/credentials
-      Description: "Credenciales operativas de LogixPay-API generadas automaticamente (cero secretos en codigo)"
+      Description: "Credenciales de cuenta operador de LogixPay-API generadas automaticamente"
       GenerateSecretString:
         SecretStringTemplate: '{"username":"operador@finlogix.cl"}'
         GenerateStringKey: service_password
+        PasswordLength: 24
+        ExcludePunctuation: true
+
+  FinLogixClientSecret:
+    Type: AWS::SecretsManager::Secret
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_149
+            comment: "Clave KMS administrada por AWS (aws/secretsmanager) por restriccion de creacion de CMK en AWS Academy."
+    Properties:
+      Name: finlogix/prod/client-credentials
+      Description: "Credenciales de cuenta transportista (tenant TRANSP-ARAUCANIA) para validacion de aislamiento por cliente"
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"cliente.araucania@finlogix.cl"}'
+        GenerateStringKey: client_password
         PasswordLength: 24
         ExcludePunctuation: true
 
@@ -273,7 +324,7 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_149
-            comment: "Se utiliza clave KMS administrada por AWS (aws/secretsmanager) por restriccion de CMK en AWS Academy Learner Lab."
+            comment: "Clave KMS administrada por AWS (aws/secretsmanager) por restriccion de creacion de CMK en AWS Academy."
     Properties:
       Name: finlogix/prod/jwt-key
       Description: "Clave criptografica HMAC-SHA256 para firma de tokens JWT de LogixPay-API"
@@ -289,7 +340,7 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_18
-            comment: "Bucket destino de auditoria CloudTrail y VPC Flow Logs; habilitar logging sobre si mismo generaria bucle de costos."
+            comment: "Bucket destino de registros CloudTrail, VPC Flow Logs y S3 Access Logs; habilitar logging recursivo sobre si mismo generaria bucle."
     Properties:
       BucketName: !Sub "${ProjectName}-auditlogs-${AWS::AccountId}"
       BucketEncryption:
@@ -305,9 +356,11 @@ Resources:
         RestrictPublicBuckets: true
       LifecycleConfiguration:
         Rules:
-          - Id: RetainAuditLogs90Days
+          - Id: RetainAuditLogsAndVersions90Days
             Status: Enabled
             ExpirationInDays: 90
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 90
 
   CloudTrailLogsBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -332,6 +385,9 @@ Resources:
               Service: cloudtrail.amazonaws.com
             Action: s3:GetBucketAcl
             Resource: !GetAtt CloudTrailLogsBucket.Arn
+            Condition:
+              StringEquals:
+                aws:SourceArn: !Sub "arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/${ProjectName}-trail"
           - Sid: AWSCloudTrailWrite
             Effect: Allow
             Principal:
@@ -341,6 +397,7 @@ Resources:
             Condition:
               StringEquals:
                 s3:x-amz-acl: bucket-owner-full-control
+                aws:SourceArn: !Sub "arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/${ProjectName}-trail"
           - Sid: AWSLogDeliveryAclCheck
             Effect: Allow
             Principal:
@@ -356,9 +413,19 @@ Resources:
             Condition:
               StringEquals:
                 s3:x-amz-acl: bucket-owner-full-control
+          - Sid: S3ServerAccessLogsWrite
+            Effect: Allow
+            Principal:
+              Service: logging.s3.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub "${CloudTrailLogsBucket.Arn}/s3-access-logs/*"
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
 
   ArtifactsBackupBucket:
     Type: AWS::S3::Bucket
+    DependsOn: CloudTrailLogsBucketPolicy
     Properties:
       BucketName: !Sub "${ProjectName}-artifacts-${AWS::AccountId}"
       BucketEncryption:
@@ -448,7 +515,7 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_91
-            comment: "Access logs del ALB requieren politica de cuenta ELB especifica; auditoria cubierta con VPC Flow Logs y CloudTrail."
+            comment: "Access logs del ALB requieren politica regional ELB dedicada; auditoria cubierta con VPC Flow Logs, CloudTrail y logs estructurados de aplicacion."
     Properties:
       Name: !Sub "${ProjectName}-alb"
       Scheme: internet-facing
@@ -512,9 +579,9 @@ Resources:
       checkov:
         skip:
           - id: CKV_AWS_2
-            comment: "Listener HTTP 80 por ausencia de dominio DNS publico/ACM en laboratorio AWS Academy; migracion a HTTPS 443 + WAF L7 detallada en Paso 6."
+            comment: "Listener HTTP 80 por falta de dominio propio y certificado ACM en AWS Academy; migracion HTTPS 443 + WAF L7 en Paso 6."
           - id: CKV_AWS_103
-            comment: "Companion de CKV_AWS_2: TLS v1.2+ requiere certificado ACM con dominio publico (documentado como riesgo residual y mejora prioritaria en Paso 6)."
+            comment: "Companion de CKV_AWS_2: TLS v1.2+ requiere certificado ACM con dominio bajo control del equipo (riesgo residual RR-01)."
     Properties:
       LoadBalancerArn: !Ref ApplicationLoadBalancer
       Protocol: HTTP
@@ -554,6 +621,7 @@ Resources:
     DependsOn:
       - DefaultPrivateRoute
       - FinLogixAppSecret
+      - FinLogixClientSecret
       - FinLogixJwtSecret
     Properties:
       InstanceType: t3.micro
@@ -577,6 +645,8 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub "${ProjectName}-node-az1a"
+        - Key: Project
+          Value: FinLogixAustral
         - Key: Environment
           Value: !Ref Environment
       UserData:
@@ -594,6 +664,7 @@ Resources:
             -p 8000:8000 \
             -e AWS_REGION=${AWS::Region} \
             -e CREDENTIALS_SECRET_NAME=finlogix/prod/credentials \
+            -e CLIENT_SECRET_NAME=finlogix/prod/client-credentials \
             -e JWT_SECRET_NAME=finlogix/prod/jwt-key \
             -e SSM_ISSUER_PARAM=${SsmIssuerParamName} \
             ${BackendImageUri}
@@ -608,8 +679,9 @@ Resources:
   AppNodeB:
     Type: AWS::EC2::Instance
     DependsOn:
-      - DefaultPrivateRoute
+      - DefaultPrivateRouteB
       - FinLogixAppSecret
+      - FinLogixClientSecret
       - FinLogixJwtSecret
     Properties:
       InstanceType: t3.micro
@@ -633,6 +705,8 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub "${ProjectName}-node-az1b"
+        - Key: Project
+          Value: FinLogixAustral
         - Key: Environment
           Value: !Ref Environment
       UserData:
@@ -650,6 +724,7 @@ Resources:
             -p 8000:8000 \
             -e AWS_REGION=${AWS::Region} \
             -e CREDENTIALS_SECRET_NAME=finlogix/prod/credentials \
+            -e CLIENT_SECRET_NAME=finlogix/prod/client-credentials \
             -e JWT_SECRET_NAME=finlogix/prod/jwt-key \
             -e SSM_ISSUER_PARAM=${SsmIssuerParamName} \
             ${BackendImageUri}
@@ -689,9 +764,18 @@ Outputs:
   ArtifactsBucketName:
     Description: Bucket S3 cifrado y versionado para respaldos y artefactos
     Value: !Ref ArtifactsBackupBucket
+  AuditLogsBucketName:
+    Description: Bucket S3 de registros CloudTrail, VPC Flow Logs y S3 Access Logs
+    Value: !Ref CloudTrailLogsBucket
   CloudTrailName:
     Description: Trail de auditoria centralizada AWS CloudTrail
     Value: !Ref FinLogixCloudTrail
+  CloudTrailArn:
+    Description: ARN del trail AWS CloudTrail para validate-logs
+    Value: !GetAtt FinLogixCloudTrail.Arn
   CredentialsSecretArn:
-    Description: ARN del secreto cifrado en AWS Secrets Manager
+    Description: ARN del secreto cifrado operador en AWS Secrets Manager
     Value: !Ref FinLogixAppSecret
+  ClientSecretArn:
+    Description: ARN del secreto cifrado transportista en AWS Secrets Manager
+    Value: !Ref FinLogixClientSecret

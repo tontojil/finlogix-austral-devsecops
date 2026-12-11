@@ -3,7 +3,7 @@ FROM nginxinc/nginx-unprivileged:1.27-alpine
 USER root
 RUN apk update && apk upgrade --no-cache
 COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY index.html /usr/share/nginx/html/index.html
+COPY index.html styles.css app.js /usr/share/nginx/html/
 RUN chown -R 101:101 /usr/share/nginx/html /etc/nginx/conf.d/default.conf
 
 USER 101

@@ -9,13 +9,16 @@ on:
 
 permissions:
   contents: read
-  security-events: write
 
 env:
   AWS_REGION: us-east-1
   STACK_NAME: finlogix-austral-prod
   ECR_FRONTEND_REPO: finlogix/logixportal
   ECR_BACKEND_REPO: finlogix/logixpay-api
+  APP_VERSION: "2.0.0"
+  GITLEAKS_VERSION: "8.21.2"
+  TRIVY_VERSION: "0.58.2"
+  CFN_LINT_VERSION: "1.22.4"
 
 jobs:
   # ============================================================================
@@ -30,10 +33,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Instalar y ejecutar Gitleaks
+      - name: Instalar Gitleaks version fija y escanear repositorio
         run: |
-          GITLEAKS_VER="8.21.2"
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VER}/gitleaks_${GITLEAKS_VER}_linux_x64.tar.gz" | tar -xz -C /usr/local/bin gitleaks
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o gitleaks.tar.gz
+          tar -xzf gitleaks.tar.gz -C /usr/local/bin gitleaks
           gitleaks version
           gitleaks detect --source . --verbose --redact --exit-code 1
 
@@ -52,9 +55,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Validar sintaxis y esquema CloudFormation con cfn-lint
+      - name: Validar sintaxis y esquema CloudFormation con cfn-lint (version fija)
         run: |
-          pip install --quiet cfn-lint
+          pip install --quiet "cfn-lint==${CFN_LINT_VERSION}"
           cfn-lint --version
           cfn-lint infra/template.yaml
 
@@ -67,45 +70,74 @@ jobs:
           output_format: cli
 
   # ============================================================================
-  # SECURITY GATE 3: TRIVY (Escaneo de vulnerabilidades CRITICAL en contenedores)
+  # SECURITY GATE 3: BUILD ONCE + TRIVY (Misma imagen escaneada = desplegada)
   # ============================================================================
   gate-3-trivy-containers:
-    name: "Gate 3 - Trivy (Container Vulnerability Scan)"
+    name: "Gate 3 - Build Once + Trivy (Container Scan)"
     runs-on: ubuntu-latest
     steps:
       - name: Checkout del repositorio
         uses: actions/checkout@v4
 
-      - name: Construir imagen Docker endurecida LogixPortal (Frontend)
-        run: docker build -t logixportal:ci ./frontend
-
-      - name: Construir imagen Docker endurecida LogixPay-API (Backend)
-        run: docker build -t logixpay-api:ci ./backend
-
-      - name: Instalar Trivy CLI oficial
+      - name: Construir imagenes endurecidas una sola vez (build once)
         run: |
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
+          docker build \
+            --build-arg APP_VERSION="${APP_VERSION}" \
+            --build-arg GIT_SHA="${GITHUB_SHA}" \
+            -t "logixportal:${GITHUB_SHA}" ./frontend
+          docker build \
+            --build-arg APP_VERSION="${APP_VERSION}" \
+            --build-arg GIT_SHA="${GITHUB_SHA}" \
+            -t "logixpay-api:${GITHUB_SHA}" ./backend
+
+      - name: Instalar Trivy CLI version fija desde release oficial
+        run: |
+          curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" -o trivy.tar.gz
+          tar -xzf trivy.tar.gz -C /usr/local/bin trivy
           trivy --version
 
-      - name: Escanear imagen LogixPortal con Trivy (bloquea en CRITICAL)
+      - name: Escanear imagen LogixPortal con Trivy (politica CRITICAL exit-code 1)
         run: |
-          trivy image --severity CRITICAL --exit-code 1 --ignore-unfixed --format table logixportal:ci
+          trivy image --severity CRITICAL --exit-code 1 --ignore-unfixed --format table "logixportal:${GITHUB_SHA}"
 
-      - name: Escanear imagen LogixPay-API con Trivy (bloquea en CRITICAL)
+      - name: Escanear imagen LogixPay-API con Trivy (politica CRITICAL exit-code 1)
         run: |
-          trivy image --severity CRITICAL --exit-code 1 --ignore-unfixed --format table logixpay-api:ci
+          trivy image --severity CRITICAL --exit-code 1 --ignore-unfixed --format table "logixpay-api:${GITHUB_SHA}"
+
+      - name: Empaquetar exactamente las imagenes escaneadas como artefacto inmutable
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          mkdir -p dist
+          docker save "logixportal:${GITHUB_SHA}" -o dist/logixportal.tar
+          docker save "logixpay-api:${GITHUB_SHA}" -o dist/logixpay-api.tar
+          docker inspect --format='{{.Id}}' "logixportal:${GITHUB_SHA}" > dist/logixportal.image_id
+          docker inspect --format='{{.Id}}' "logixpay-api:${GITHUB_SHA}" > dist/logixpay-api.image_id
+
+      - name: Subir artefacto de imagenes escaneadas para deploy
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: scanned-docker-images
+          path: dist/
+          retention-days: 1
 
   # ============================================================================
-  # JOB 4: DESPLIEGUE AUTOMATIZADO EN AWS (Solo si los 3 Security Gates pasan)
+  # JOB 4: PUBLICAR MISMO DIGEST EN ECR INMUTABLE + CFN + ROLLING UPDATE SSM
   # ============================================================================
   deploy-aws:
-    name: "Deploy - Amazon ECR + AWS CloudFormation Multi-AZ"
+    name: "Deploy - ECR Inmutable + CloudFormation + Rolling Update SSM"
     runs-on: ubuntu-latest
     needs: [gate-1-gitleaks, gate-2-iac-audit, gate-3-trivy-containers]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     steps:
       - name: Checkout del repositorio
         uses: actions/checkout@v4
+
+      - name: Descargar exactamente las imagenes escaneadas por Trivy
+        uses: actions/download-artifact@v4
+        with:
+          name: scanned-docker-images
+          path: dist/
 
       - name: Configurar credenciales temporales AWS Academy (Secrets)
         uses: aws-actions/configure-aws-credentials@v4
@@ -115,14 +147,20 @@ jobs:
           aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Garantizar repositorios privados Amazon ECR y parametro SSM SecureString
+      - name: Garantizar repositorios ECR INMUTABLES y parametro SSM SecureString
         run: |
           for REPO in "$ECR_FRONTEND_REPO" "$ECR_BACKEND_REPO"; do
-            aws ecr describe-repositories --repository-names "$REPO" >/dev/null 2>&1 || \
+            if ! aws ecr describe-repositories --repository-names "$REPO" >/dev/null 2>&1; then
               aws ecr create-repository \
                 --repository-name "$REPO" \
+                --image-tag-mutability IMMUTABLE \
                 --image-scanning-configuration scanOnPush=true \
                 --encryption-configuration encryptionType=AES256
+            else
+              aws ecr put-image-tag-mutability \
+                --repository-name "$REPO" \
+                --image-tag-mutability IMMUTABLE
+            fi
           done
           aws ssm put-parameter \
             --name "/finlogix/prod/jwt-issuer" \
@@ -134,20 +172,32 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Construir y publicar imagenes inmutables en Amazon ECR
-        id: build-push
+      - name: Cargar imagenes escaneadas, publicar en ECR y extraer digest sha256 exacto
+        id: push-immutable
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          IMAGE_TAG: ${{ github.sha }}
         run: |
-          FE_URI="${ECR_REGISTRY}/${ECR_FRONTEND_REPO}:${IMAGE_TAG}"
-          BE_URI="${ECR_REGISTRY}/${ECR_BACKEND_REPO}:${IMAGE_TAG}"
-          docker build -t "$FE_URI" ./frontend
-          docker build -t "$BE_URI" ./backend
-          docker push "$FE_URI"
-          docker push "$BE_URI"
-          echo "frontend_uri=$FE_URI" >> "$GITHUB_OUTPUT"
-          echo "backend_uri=$BE_URI" >> "$GITHUB_OUTPUT"
+          docker load -i dist/logixportal.tar
+          docker load -i dist/logixpay-api.tar
+
+          FE_TAG="${ECR_REGISTRY}/${ECR_FRONTEND_REPO}:${GITHUB_SHA}"
+          BE_TAG="${ECR_REGISTRY}/${ECR_BACKEND_REPO}:${GITHUB_SHA}"
+          docker tag "logixportal:${GITHUB_SHA}" "$FE_TAG"
+          docker tag "logixpay-api:${GITHUB_SHA}" "$BE_TAG"
+          docker push "$FE_TAG"
+          docker push "$BE_TAG"
+
+          FE_DIGEST=$(aws ecr describe-images --repository-name "$ECR_FRONTEND_REPO" --image-ids imageTag="${GITHUB_SHA}" --query "imageDetails[0].imageDigest" --output text)
+          BE_DIGEST=$(aws ecr describe-images --repository-name "$ECR_BACKEND_REPO" --image-ids imageTag="${GITHUB_SHA}" --query "imageDetails[0].imageDigest" --output text)
+
+          FE_IMMUTABLE="${ECR_REGISTRY}/${ECR_FRONTEND_REPO}@${FE_DIGEST}"
+          BE_IMMUTABLE="${ECR_REGISTRY}/${ECR_BACKEND_REPO}@${BE_DIGEST}"
+          echo "Frontend digest inmutable: $FE_IMMUTABLE"
+          echo "Backend digest inmutable:  $BE_IMMUTABLE"
+          echo "frontend_uri=$FE_IMMUTABLE" >> "$GITHUB_OUTPUT"
+          echo "backend_uri=$BE_IMMUTABLE" >> "$GITHUB_OUTPUT"
+          echo "fe_digest=$FE_DIGEST" >> "$GITHUB_OUTPUT"
+          echo "be_digest=$BE_DIGEST" >> "$GITHUB_OUTPUT"
 
       - name: Desplegar stack Multi-AZ con AWS CloudFormation
         run: |
@@ -156,14 +206,83 @@ jobs:
             --template-file infra/template.yaml \
             --no-fail-on-empty-changeset \
             --parameter-overrides \
-              FrontendImageUri="${{ steps.build-push.outputs.frontend_uri }}" \
-              BackendImageUri="${{ steps.build-push.outputs.backend_uri }}" \
+              FrontendImageUri="${{ steps.push-immutable.outputs.frontend_uri }}" \
+              BackendImageUri="${{ steps.push-immutable.outputs.backend_uri }}" \
               ExistingInstanceProfileName="LabInstanceProfile"
 
-      - name: Publicar outputs del stack y respaldar plantilla en S3 versionado
+      - name: Actualizacion continua (rolling update) via SSM Run Command y verificacion de digest
+        env:
+          FE_URI: ${{ steps.push-immutable.outputs.frontend_uri }}
+          BE_URI: ${{ steps.push-immutable.outputs.backend_uri }}
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: |
-          aws cloudformation describe-stacks \
-            --stack-name "$STACK_NAME" \
-            --query "Stacks[0].Outputs" --output table
+          NODE_A=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='AppNodeAId'].OutputValue" --output text)
+          NODE_B=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='AppNodeBId'].OutputValue" --output text)
+
+          update_node() {
+            local NODE_ID="$1"
+            echo "=== Actualizando nodo $NODE_ID por SSM Run Command ==="
+            for i in $(seq 1 20); do
+              STATUS=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$NODE_ID" --query "InstanceInformationList[0].PingStatus" --output text 2>/dev/null || echo "None")
+              if [ "$STATUS" = "Online" ]; then break; fi
+              sleep 6
+            done
+            CMD_ID=$(aws ssm send-command \
+              --instance-ids "$NODE_ID" \
+              --document-name "AWS-RunShellScript" \
+              --parameters "commands=[
+                \"set -euxo pipefail\",
+                \"aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS --password-stdin ${ECR_REGISTRY}\",
+                \"docker pull ${BE_URI}\",
+                \"docker pull ${FE_URI}\",
+                \"docker rm -f logixpay-api logixportal || true\",
+                \"docker run -d --name logixpay-api --restart unless-stopped --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop=ALL --security-opt=no-new-privileges:true -p 8000:8000 -e AWS_REGION=${AWS_REGION} -e CREDENTIALS_SECRET_NAME=finlogix/prod/credentials -e CLIENT_SECRET_NAME=finlogix/prod/client-credentials -e JWT_SECRET_NAME=finlogix/prod/jwt-key -e SSM_ISSUER_PARAM=/finlogix/prod/jwt-issuer ${BE_URI}\",
+                \"docker run -d --name logixportal --restart unless-stopped --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --tmpfs /var/cache/nginx:rw,noexec,nosuid,size=64m --tmpfs /var/run:rw,noexec,nosuid,size=16m --cap-drop=ALL --security-opt=no-new-privileges:true -p 8080:8080 ${FE_URI}\",
+                \"sleep 5\",
+                \"curl -sf http://127.0.0.1:8000/health\",
+                \"docker inspect --format='{{.Name}} -> {{.Image}} ({{index .RepoDigests 0}})' logixpay-api logixportal || docker ps --format '{{.Names}} {{.Image}} {{.Status}}'\"
+              ]" \
+              --query "Command.CommandId" --output text)
+            for i in $(seq 1 20); do
+              sleep 5
+              RES=$(aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$NODE_ID" --query "Status" --output text 2>/dev/null || echo "Pending")
+              if [ "$RES" = "Success" ]; then
+                aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$NODE_ID" --query "StandardOutputContent" --output text
+                return 0
+              elif [ "$RES" = "Failed" ] || [ "$RES" = "TimedOut" ]; then
+                aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$NODE_ID" --query "StandardErrorContent" --output text
+                exit 1
+              fi
+            done
+            exit 1
+          }
+
+          update_node "$NODE_A"
+          update_node "$NODE_B"
+
+      - name: Verificar Target Groups saludables y respaldar manifiesto inmutable en S3
+        run: |
+          sleep 20
+          for TG_NAME in finlogix-austral-fe-tg finlogix-austral-api-tg; do
+            TG_ARN=$(aws elbv2 describe-target-groups --names "$TG_NAME" --query "TargetGroups[0].TargetGroupArn" --output text)
+            echo "=== Target Group: $TG_NAME ==="
+            aws elbv2 describe-target-health --target-group-arn "$TG_ARN" --query "TargetHealthDescriptions[].{Target:Target.Id,Port:Target.Port,State:TargetHealth.State}" --output table
+          done
+
+          ALB_DNS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ALBDnsName'].OutputValue" --output text)
+          curl -sf "http://${ALB_DNS}/health"
+
           BUCKET=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ArtifactsBucketName'].OutputValue" --output text)
-          aws s3 cp infra/template.yaml "s3://${BUCKET}/cloudformation/template-${GITHUB_SHA}.yaml" --sse AES256
+          cat <<EOF > release-manifest.json
+          {
+            "commit": "${GITHUB_SHA}",
+            "app_version": "${APP_VERSION}",
+            "frontend_image_uri": "${{ steps.push-immutable.outputs.frontend_uri }}",
+            "backend_image_uri": "${{ steps.push-immutable.outputs.backend_uri }}",
+            "stack_name": "${STACK_NAME}",
+            "alb_dns": "${ALB_DNS}",
+            "deployed_at_utc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+          EOF
+          aws s3 cp infra/template.yaml "s3://${BUCKET}/releases/${GITHUB_SHA}/template.yaml" --sse AES256
+          aws s3 cp release-manifest.json "s3://${BUCKET}/releases/${GITHUB_SHA}/release-manifest.json" --sse AES256
