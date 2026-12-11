@@ -35,10 +35,11 @@ CLIENT2_SECRET_NAME = os.getenv("CLIENT2_SECRET_NAME", "finlogix/prod/client2-cr
 JWT_SECRET_NAME = os.getenv("JWT_SECRET_NAME", "finlogix/prod/jwt-key")
 SSM_ISSUER_PARAM = os.getenv("SSM_ISSUER_PARAM", "/finlogix/prod/jwt-issuer")
 ARTIFACTS_BUCKET = os.getenv("ARTIFACTS_BUCKET", "").strip()
+REVOCATIONS_BUCKET = os.getenv("REVOCATIONS_BUCKET", "").strip() or ARTIFACTS_BUCKET
 TOKEN_EXPIRE_MINUTES = int(os.getenv("TOKEN_EXPIRE_MINUTES", "15"))
 SECRET_CACHE_TTL = int(os.getenv("SECRET_CACHE_TTL", "300"))
 S3_HEALTH_CACHE_TTL = int(os.getenv("S3_HEALTH_CACHE_TTL", "15"))
-APP_VERSION = os.getenv("APP_VERSION", "2.2.0")
+APP_VERSION = os.getenv("APP_VERSION", "2.3.0")
 GIT_SHA = os.getenv("GIT_SHA", "local")
 
 BOTO_CFG = BotoConfig(
@@ -235,24 +236,24 @@ def _audit(
             }, ensure_ascii=False))
 
 
-def _require_artifacts_bucket() -> str:
-    if not ARTIFACTS_BUCKET:
+def _require_revocations_bucket() -> str:
+    if not REVOCATIONS_BUCKET:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Almacén compartido de revocación S3 no configurado (fail-closed).",
+            detail="Bucket dedicado de revocación S3 no configurado (fail-closed).",
         )
-    return ARTIFACTS_BUCKET
+    return REVOCATIONS_BUCKET
 
 
 def _check_s3_store_health(force: bool = False) -> Tuple[bool, float]:
-    """Verifica conectividad con el bucket S3 de revocación y auditoría (caché corto de 15 s)."""
+    """Verifica conectividad con el bucket dedicado de revocaciones (HeadBucket -> s3:ListBucket)."""
     now = time.time()
-    if not ARTIFACTS_BUCKET:
+    if not REVOCATIONS_BUCKET:
         return False, -1.0
     if not force and _S3_HEALTH_CACHE["ok"] and (now - float(_S3_HEALTH_CACHE["checked_at"])) < S3_HEALTH_CACHE_TTL:
         return True, round(now - float(_S3_HEALTH_CACHE["checked_at"]), 1)
     try:
-        _s3_client.head_bucket(Bucket=ARTIFACTS_BUCKET)
+        _s3_client.head_bucket(Bucket=REVOCATIONS_BUCKET)
         _S3_HEALTH_CACHE["checked_at"] = now
         _S3_HEALTH_CACHE["ok"] = True
         return True, 0.0
@@ -263,8 +264,8 @@ def _check_s3_store_health(force: bool = False) -> Tuple[bool, float]:
 
 
 def _is_token_revoked(jti: str, request_id: str = "") -> bool:
-    """Consulta revocación distribuida en Amazon S3 (fail-closed 503 si S3 falla o devuelve 403/AccessDenied)."""
-    bucket = _require_artifacts_bucket()
+    """Consulta revocación distribuida en bucket S3 dedicado (fail-closed 503 ante error o 403)."""
+    bucket = _require_revocations_bucket()
     try:
         _s3_client.head_object(Bucket=bucket, Key=f"session-revocations/{jti}.json")
         return True
@@ -287,8 +288,8 @@ def _is_token_revoked(jti: str, request_id: str = "") -> bool:
 
 
 def _persist_revocation(jti: str, actor: str, exp: int, request_id: str = "") -> None:
-    """Registra la revocación en S3 con SSE AES-256; falla con HTTP 503 controlado si S3 rechaza la escritura."""
-    bucket = _require_artifacts_bucket()
+    """Registra la revocación en el bucket dedicado S3 con SSE AES-256 (HTTP 503 controlado ante fallo)."""
+    bucket = _require_revocations_bucket()
     _, az = _get_ec2_metadata()
     body = json.dumps({
         "revoked_jti": jti,
@@ -461,7 +462,8 @@ def health_check():
         "availability_zone": az,
         "credentials_cache": cache_meta,
         "revocation_store_s3": {
-            "configured": bool(ARTIFACTS_BUCKET),
+            "configured": bool(REVOCATIONS_BUCKET),
+            "dedicated_bucket": bool(REVOCATIONS_BUCKET and REVOCATIONS_BUCKET != ARTIFACTS_BUCKET),
             "reachable": s3_ok,
             "check_age_seconds": s3_age,
             "check_ttl_seconds": S3_HEALTH_CACHE_TTL,

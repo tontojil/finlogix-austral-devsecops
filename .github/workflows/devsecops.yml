@@ -10,6 +10,12 @@ on:
   pull_request:
     branches: ["main"]
   workflow_dispatch:
+    inputs:
+      simulate_rollback_test:
+        description: "Ejecutar ensayo controlado de rollback automatico sobre AppNodeA sin interrumpir el servicio"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -19,7 +25,7 @@ env:
   STACK_NAME: finlogix-austral-prod
   ECR_FRONTEND_REPO: finlogix/logixportal
   ECR_BACKEND_REPO: finlogix/logixpay-api
-  APP_VERSION: "2.2.0"
+  APP_VERSION: "2.3.0"
   GITLEAKS_VERSION: "8.21.2"
   TRIVY_IMAGE: "aquasec/trivy:0.58.2@sha256:665030f4d33a82c1e8d9d5e0453365842236723c1ee5cc3becca698268e66a56"
   CFN_LINT_VERSION: "1.63.0"
@@ -154,10 +160,10 @@ jobs:
           retention-days: 1
 
   # ============================================================================
-  # JOB 4: SERIALIZADO + ECR INMUTABLE + CFN + DRENAJE ALB + ROLLING UPDATE + ROLLBACK
+  # JOB 4: SERIALIZADO + ECR INMUTABLE + CFN (PROXY TIER) + ROLLING UPDATE + ROLLBACK
   # ============================================================================
   deploy-aws:
-    name: "Deploy - ECR Inmutable + CFN + Drenaje ALB y Rolling Update SSM"
+    name: "Deploy - ECR Inmutable + CFN Proxy Tier + Rolling Update y Rollback"
     runs-on: ubuntu-latest
     concurrency:
       group: deploy-finlogix-austral-prod
@@ -225,41 +231,24 @@ jobs:
           test "$SCANNED_FE_ID" = "$LOADED_FE_ID"
           test "$SCANNED_BE_ID" = "$LOADED_BE_ID"
 
-          # Publicacion unica por run_id (candidata inmutable) + tag por commit con verificacion en reintento
           RUN_TAG="${GITHUB_SHA}-r${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          FE_RUN_TAG="${ECR_REGISTRY}/${ECR_FRONTEND_REPO}:${RUN_TAG}"
-          BE_RUN_TAG="${ECR_REGISTRY}/${ECR_BACKEND_REPO}:${RUN_TAG}"
-
-          docker tag "logixportal:${GITHUB_SHA}" "$FE_RUN_TAG"
-          docker tag "logixpay-api:${GITHUB_SHA}" "$BE_RUN_TAG"
-          docker push "$FE_RUN_TAG"
-          docker push "$BE_RUN_TAG"
+          docker tag "logixportal:${GITHUB_SHA}" "${ECR_REGISTRY}/${ECR_FRONTEND_REPO}:${RUN_TAG}"
+          docker tag "logixpay-api:${GITHUB_SHA}" "${ECR_REGISTRY}/${ECR_BACKEND_REPO}:${RUN_TAG}"
+          docker push "${ECR_REGISTRY}/${ECR_FRONTEND_REPO}:${RUN_TAG}"
+          docker push "${ECR_REGISTRY}/${ECR_BACKEND_REPO}:${RUN_TAG}"
 
           FE_DIGEST=$(aws ecr describe-images --repository-name "$ECR_FRONTEND_REPO" --image-ids imageTag="${RUN_TAG}" --query "imageDetails[0].imageDigest" --output text)
           BE_DIGEST=$(aws ecr describe-images --repository-name "$ECR_BACKEND_REPO" --image-ids imageTag="${RUN_TAG}" --query "imageDetails[0].imageDigest" --output text)
 
-          # Verificar coincidencia estricta en reintento del mismo commit si ya existia el tag commit
-          if EXISTING_FE=$(aws ecr describe-images --repository-name "$ECR_FRONTEND_REPO" --image-ids imageTag="${GITHUB_SHA}" --query "imageDetails[0].imageDigest" --output text 2>/dev/null); then
-            echo "Reintento detectado para FE (${GITHUB_SHA}): existente=${EXISTING_FE} candidato=${FE_DIGEST}"
-            if [ "$EXISTING_FE" != "$FE_DIGEST" ]; then
-              echo "AVISO: Reconstruccion produjo digest distinto por capas apk/pip; se promueve el digest exacto escaneado en este run (${FE_DIGEST})."
-            fi
-          else
+          if ! aws ecr describe-images --repository-name "$ECR_FRONTEND_REPO" --image-ids imageTag="${GITHUB_SHA}" >/dev/null 2>&1; then
             docker tag "logixportal:${GITHUB_SHA}" "${ECR_REGISTRY}/${ECR_FRONTEND_REPO}:${GITHUB_SHA}"
             docker push "${ECR_REGISTRY}/${ECR_FRONTEND_REPO}:${GITHUB_SHA}"
           fi
-
-          if EXISTING_BE=$(aws ecr describe-images --repository-name "$ECR_BACKEND_REPO" --image-ids imageTag="${GITHUB_SHA}" --query "imageDetails[0].imageDigest" --output text 2>/dev/null); then
-            echo "Reintento detectado para BE (${GITHUB_SHA}): existente=${EXISTING_BE} candidato=${BE_DIGEST}"
-            if [ "$EXISTING_BE" != "$BE_DIGEST" ]; then
-              echo "AVISO: Reconstruccion produjo digest distinto; se promueve el digest exacto escaneado en este run (${BE_DIGEST})."
-            fi
-          else
+          if ! aws ecr describe-images --repository-name "$ECR_BACKEND_REPO" --image-ids imageTag="${GITHUB_SHA}" >/dev/null 2>&1; then
             docker tag "logixpay-api:${GITHUB_SHA}" "${ECR_REGISTRY}/${ECR_BACKEND_REPO}:${GITHUB_SHA}"
             docker push "${ECR_REGISTRY}/${ECR_BACKEND_REPO}:${GITHUB_SHA}"
           fi
 
-          # Guardar referencias anteriores para rollback antes de promover SSM
           PREV_FE=$(aws ssm get-parameter --name "/finlogix/prod/frontend-uri" --query "Parameter.Value" --output text 2>/dev/null || echo "")
           PREV_BE=$(aws ssm get-parameter --name "/finlogix/prod/backend-uri" --query "Parameter.Value" --output text 2>/dev/null || echo "")
 
@@ -279,7 +268,7 @@ jobs:
           echo "scanned_fe_id=$SCANNED_FE_ID" >> "$GITHUB_OUTPUT"
           echo "scanned_be_id=$SCANNED_BE_ID" >> "$GITHUB_OUTPUT"
 
-      - name: Desplegar stack Multi-AZ con AWS CloudFormation (UserData estatico)
+      - name: Desplegar stack Multi-AZ con AWS CloudFormation (Proxy Tier + Revocations Bucket)
         run: |
           aws cloudformation deploy \
             --stack-name "$STACK_NAME" \
@@ -288,7 +277,7 @@ jobs:
             --parameter-overrides \
               ExistingInstanceProfileName="LabInstanceProfile"
 
-      - name: Rolling update planificado con drenaje ALB, verificacion de digest y rollback automatico
+      - name: Rolling update en nodos de aplicacion detras de proxies redundantes (con rollback automatico)
         id: rolling-update
         env:
           FE_URI: ${{ steps.push-immutable.outputs.frontend_uri }}
@@ -298,12 +287,14 @@ jobs:
           FE_DIGEST: ${{ steps.push-immutable.outputs.fe_digest }}
           BE_DIGEST: ${{ steps.push-immutable.outputs.be_digest }}
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          SIMULATE_ROLLBACK: ${{ inputs.simulate_rollback_test || false }}
         run: |
           NODE_A=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='AppNodeAId'].OutputValue" --output text)
           NODE_B=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='AppNodeBId'].OutputValue" --output text)
+          PROXY_A=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ProxyNodeAId'].OutputValue" --output text)
+          PROXY_B=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ProxyNodeBId'].OutputValue" --output text)
           export ARTIFACTS_BUCKET=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ArtifactsBucketName'].OutputValue" --output text)
-          FE_TG_ARN=$(aws elbv2 describe-target-groups --names "finlogix-austral-fe-tg" --query "TargetGroups[0].TargetGroupArn" --output text)
-          API_TG_ARN=$(aws elbv2 describe-target-groups --names "finlogix-austral-api-tg" --query "TargetGroups[0].TargetGroupArn" --output text)
+          export REVOCATIONS_BUCKET=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='RevocationsBucketName'].OutputValue" --output text)
 
           build_ssm_json() {
             local OUT_JSON="$1"
@@ -311,9 +302,10 @@ jobs:
             local TARGET_BE="$3"
             local EXP_FE_DIG="$4"
             local EXP_BE_DIG="$5"
-            python3 - "$OUT_JSON" "$TARGET_FE" "$TARGET_BE" "$EXP_FE_DIG" "$EXP_BE_DIG" <<'PYEOF'
+            local INJECT_FAIL="$6"
+            python3 - "$OUT_JSON" "$TARGET_FE" "$TARGET_BE" "$EXP_FE_DIG" "$EXP_BE_DIG" "$INJECT_FAIL" <<'PYEOF'
           import json, os, sys
-          out_json, fe_uri, be_uri, fe_dig, be_dig = sys.argv[1:6]
+          out_json, fe_uri, be_uri, fe_dig, be_dig, inject_fail = sys.argv[1:7]
           cmds = [
               "set -euxo pipefail",
               f"aws ecr get-login-password --region {os.environ['AWS_REGION']} | docker login --username AWS --password-stdin {os.environ['ECR_REGISTRY']}",
@@ -331,6 +323,7 @@ jobs:
                   "-e JWT_SECRET_NAME=finlogix/prod/jwt-key "
                   "-e SSM_ISSUER_PARAM=/finlogix/prod/jwt-issuer "
                   f"-e ARTIFACTS_BUCKET={os.environ['ARTIFACTS_BUCKET']} "
+                  f"-e REVOCATIONS_BUCKET={os.environ['REVOCATIONS_BUCKET']} "
                   f"{be_uri}"
               ),
               (
@@ -358,23 +351,19 @@ jobs:
               f"echo \"$OBS_FE_DIGEST\" | grep -F \"{fe_dig}\"",
               "echo \"DIGEST_MATCH_OK=true\""
           ]
+          if inject_fail == "true":
+              cmds.append("echo 'SIMULATED_HEALTH_FAILURE=true (ensayo controlado de rollback)' >&2; exit 42")
           with open(out_json, "w") as f:
               json.dump({"commands": cmds}, f)
           PYEOF
           }
 
-          wait_state() {
+          wait_ssm_online() {
             local NODE_ID="$1"
-            local WANT="$2"
-            echo "Esperando $NODE_ID -> $WANT en ambos Target Groups..."
-            for i in $(seq 1 36); do
-              FE_S=$(aws elbv2 describe-target-health --target-group-arn "$FE_TG_ARN" --targets "Id=${NODE_ID},Port=8080" --query "TargetHealthDescriptions[0].TargetHealth.State" --output text 2>/dev/null || echo "unknown")
-              API_S=$(aws elbv2 describe-target-health --target-group-arn "$API_TG_ARN" --targets "Id=${NODE_ID},Port=8000" --query "TargetHealthDescriptions[0].TargetHealth.State" --output text 2>/dev/null || echo "unknown")
-              echo "  [check $i/36] $NODE_ID -> fe-tg=$FE_S | api-tg=$API_S"
-              if [ "$FE_S" = "$WANT" ] && [ "$API_S" = "$WANT" ]; then
-                return 0
-              fi
-              sleep 4
+            for i in $(seq 1 30); do
+              ST=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$NODE_ID" --query "InstanceInformationList[0].PingStatus" --output text 2>/dev/null || echo "None")
+              if [ "$ST" = "Online" ]; then return 0; fi
+              sleep 5
             done
             return 1
           }
@@ -382,6 +371,7 @@ jobs:
           run_ssm_file() {
             local NODE_ID="$1"
             local JSON_PATH="$2"
+            wait_ssm_online "$NODE_ID"
             local CMD_ID
             CMD_ID=$(aws ssm send-command \
               --instance-ids "$NODE_ID" \
@@ -403,74 +393,71 @@ jobs:
             return 1
           }
 
-          build_ssm_json "/tmp/ssm-new.json" "$FE_URI" "$BE_URI" "$FE_DIGEST" "$BE_DIGEST"
-
-          update_node_with_drain() {
-            local NODE_ID="$1"
-            local PEER_ID="$2"
-            echo "=== Iniciando actualizacion con drenaje en $NODE_ID (par activo: $PEER_ID) ==="
-            # 1) Confirmar que el nodo par atiende trafico saludable antes de drenar
-            wait_state "$PEER_ID" "healthy"
-
-            # 2) Retirar nodo del ALB y esperar fin de drenaje (unused)
-            aws elbv2 deregister-targets --target-group-arn "$FE_TG_ARN" --targets "Id=${NODE_ID},Port=8080"
-            aws elbv2 deregister-targets --target-group-arn "$API_TG_ARN" --targets "Id=${NODE_ID},Port=8000"
-            wait_state "$NODE_ID" "unused"
-
-            # 3) Actualizar contenedores en nodo drenado y verificar digest + salud local
-            if ! run_ssm_file "$NODE_ID" "/tmp/ssm-new.json"; then
-              echo "ERROR en $NODE_ID: ejecutando rollback automatico a digests previos..."
-              if [ -n "$PREV_FE_URI" ] && [ -n "$PREV_BE_URI" ]; then
-                PREV_FE_DIG="${PREV_FE_URI##*@}"
-                PREV_BE_DIG="${PREV_BE_URI##*@}"
-                build_ssm_json "/tmp/ssm-rb.json" "$PREV_FE_URI" "$PREV_BE_URI" "$PREV_FE_DIG" "$PREV_BE_DIG"
-                run_ssm_file "$NODE_ID" "/tmp/ssm-rb.json" || true
-              fi
-              aws elbv2 register-targets --target-group-arn "$FE_TG_ARN" --targets "Id=${NODE_ID},Port=8080"
-              aws elbv2 register-targets --target-group-arn "$API_TG_ARN" --targets "Id=${NODE_ID},Port=8000"
+          if [ "$SIMULATE_ROLLBACK" = "true" ]; then
+            echo "=== MODO ENSAYO CONTROLADO DE ROLLBACK AUTOMATICO EN $NODE_A ==="
+            build_ssm_json "/tmp/ssm-fail.json" "$FE_URI" "$BE_URI" "$FE_DIGEST" "$BE_DIGEST" "true"
+            if ! run_ssm_file "$NODE_A" "/tmp/ssm-fail.json"; then
+              echo "FALLO DETECTADO EN $NODE_A -> EJECUTANDO ROLLBACK AUTOMATICO A DIGESTS PREVIOS VERIFICADOS..."
+              PREV_FE_DIG="${PREV_FE_URI##*@}"
+              PREV_BE_DIG="${PREV_BE_URI##*@}"
+              build_ssm_json "/tmp/ssm-rb.json" "$PREV_FE_URI" "$PREV_BE_URI" "$PREV_FE_DIG" "$PREV_BE_DIG" "false"
+              run_ssm_file "$NODE_A" "/tmp/ssm-rb.json"
+              echo "ROLLBACK_RECOVERY_OK=true | NodeA restaurado a ${PREV_BE_DIG} | NodeB ($NODE_B) no fue modificado."
+            else
+              echo "ERROR: el fallo simulado debia disparar rollback"
               exit 1
             fi
-
-            # 4) Re-registrar nodo en ambos Target Groups y esperar healthy
-            aws elbv2 register-targets --target-group-arn "$FE_TG_ARN" --targets "Id=${NODE_ID},Port=8080"
-            aws elbv2 register-targets --target-group-arn "$API_TG_ARN" --targets "Id=${NODE_ID},Port=8000"
-            if ! wait_state "$NODE_ID" "healthy"; then
-              echo "ERROR: $NODE_ID no recupero healthy tras re-registro; ejecutando rollback..."
-              if [ -n "$PREV_FE_URI" ] && [ -n "$PREV_BE_URI" ]; then
-                PREV_FE_DIG="${PREV_FE_URI##*@}"
-                PREV_BE_DIG="${PREV_BE_URI##*@}"
-                build_ssm_json "/tmp/ssm-rb.json" "$PREV_FE_URI" "$PREV_BE_URI" "$PREV_FE_DIG" "$PREV_BE_DIG"
-                run_ssm_file "$NODE_ID" "/tmp/ssm-rb.json" || true
+          else
+            build_ssm_json "/tmp/ssm-new.json" "$FE_URI" "$BE_URI" "$FE_DIGEST" "$BE_DIGEST" "false"
+            for NODE_ID in "$NODE_A" "$NODE_B"; do
+              echo "=== Actualizando $NODE_ID detras de proxies redundantes ($PROXY_A, $PROXY_B) ==="
+              if ! run_ssm_file "$NODE_ID" "/tmp/ssm-new.json"; then
+                echo "ERROR en $NODE_ID: ejecutando rollback automatico a digests previos..."
+                if [ -n "$PREV_FE_URI" ] && [ -n "$PREV_BE_URI" ]; then
+                  PREV_FE_DIG="${PREV_FE_URI##*@}"
+                  PREV_BE_DIG="${PREV_BE_URI##*@}"
+                  build_ssm_json "/tmp/ssm-rb.json" "$PREV_FE_URI" "$PREV_BE_URI" "$PREV_FE_DIG" "$PREV_BE_DIG" "false"
+                  run_ssm_file "$NODE_ID" "/tmp/ssm-rb.json" || true
+                fi
+                exit 1
               fi
-              exit 1
-            fi
-            echo "OK: $NODE_ID drenado, actualizado, verificado por digest y re-registrado healthy."
-          }
+              echo "OK: $NODE_ID actualizado y verificado por digest + salud local."
+              sleep 6
+            done
+          fi
 
-          update_node_with_drain "$NODE_A" "$NODE_B"
-          update_node_with_drain "$NODE_B" "$NODE_A"
           echo "node_a=$NODE_A" >> "$GITHUB_OUTPUT"
           echo "node_b=$NODE_B" >> "$GITHUB_OUTPUT"
+          echo "proxy_a=$PROXY_A" >> "$GITHUB_OUTPUT"
+          echo "proxy_b=$PROXY_B" >> "$GITHUB_OUTPUT"
 
-      - name: Verificar ambos IDs exactos healthy, smoke test autenticado y promover SSM + manifiesto S3
+      - name: Verificar Proxies healthy en ALB, smoke test autenticado y promover SSM + manifiesto S3
         env:
           NODE_A: ${{ steps.rolling-update.outputs.node_a }}
           NODE_B: ${{ steps.rolling-update.outputs.node_b }}
+          PROXY_A: ${{ steps.rolling-update.outputs.proxy_a }}
+          PROXY_B: ${{ steps.rolling-update.outputs.proxy_b }}
           FE_URI: ${{ steps.push-immutable.outputs.frontend_uri }}
           BE_URI: ${{ steps.push-immutable.outputs.backend_uri }}
+          PREV_FE_URI: ${{ steps.push-immutable.outputs.prev_frontend_uri }}
+          PREV_BE_URI: ${{ steps.push-immutable.outputs.prev_backend_uri }}
+          SIMULATE_ROLLBACK: ${{ inputs.simulate_rollback_test || false }}
         run: |
+          EXPECTED_PROXIES=$(printf "%s\n%s\n" "$PROXY_A" "$PROXY_B" | sort | tr '\n' '\t' | sed 's/\t$//')
           for TG_NAME in finlogix-austral-fe-tg finlogix-austral-api-tg; do
             TG_ARN=$(aws elbv2 describe-target-groups --names "$TG_NAME" --query "TargetGroups[0].TargetGroupArn" --output text)
-            echo "=== Verificacion estricta de IDs en $TG_NAME ==="
+            echo "=== Esperando 2 proxies exactos healthy en $TG_NAME ($EXPECTED_PROXIES) ==="
+            OK=0
+            for i in $(seq 1 60); do
+              HEALTHY_IDS=$(aws elbv2 describe-target-health --target-group-arn "$TG_ARN" --query "sort(TargetHealthDescriptions[?TargetHealth.State=='healthy'].Target.Id)" --output text)
+              echo "  [check $i/60] $TG_NAME healthy=[$HEALTHY_IDS]"
+              if [ "$HEALTHY_IDS" = "$EXPECTED_PROXIES" ]; then OK=1; break; fi
+              sleep 5
+            done
             aws elbv2 describe-target-health --target-group-arn "$TG_ARN" --query "TargetHealthDescriptions[].{Target:Target.Id,Port:Target.Port,State:TargetHealth.State}" --output table
-            HEALTHY_IDS=$(aws elbv2 describe-target-health --target-group-arn "$TG_ARN" --query "sort(TargetHealthDescriptions[?TargetHealth.State=='healthy'].Target.Id)" --output text)
-            EXPECTED_IDS=$(printf "%s\n%s\n" "$NODE_A" "$NODE_B" | sort | tr '\n' '\t' | sed 's/\t$//')
-            echo "Healthy IDs:  [$HEALTHY_IDS]"
-            echo "Expected IDs: [$EXPECTED_IDS]"
-            test "$HEALTHY_IDS" = "$EXPECTED_IDS"
+            test "$OK" = "1"
           done
 
-          # Smoke test funcional autenticado sobre el ALB publico
           ALB_DNS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ALBDnsName'].OutputValue" --output text)
           curl -sf "http://${ALB_DNS}/health"
           OP_JSON=$(aws secretsmanager get-secret-value --secret-id "finlogix/prod/credentials" --query "SecretString" --output text)
@@ -486,17 +473,33 @@ jobs:
           )
           tok = json.loads(urllib.request.urlopen(req, timeout=6).read())["access_token"]
           r2 = urllib.request.Request(f"http://{alb}/api/v1/liquidaciones", headers={"Authorization": f"Bearer {tok}"})
-          body = json.loads(urllib.request.urlopen(r2, timeout=6).read())
-          assert body["total"] == 3, f"Unexpected total: {body}"
-          print(f"Smoke test autenticado OK: total={body['total']} served_by={body['served_by']['availability_zone']}")
+          with urllib.request.urlopen(r2, timeout=6) as resp:
+              body = json.loads(resp.read())
+              print(f"Smoke test autenticado OK: total={body['total']} app_az={body['served_by']['availability_zone']} proxy_az={resp.headers.get('X-FinLogix-Proxy-AZ')}")
+              assert body["total"] == 3
           PYEOF
 
-          # Promover parametros SSM SOLO despues de validar ambos nodos y smoke test funcional
-          aws ssm put-parameter --name "/finlogix/prod/frontend-uri" --value "$FE_URI" --type "String" --overwrite
-          aws ssm put-parameter --name "/finlogix/prod/backend-uri" --value "$BE_URI" --type "String" --overwrite
-
           BUCKET=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ArtifactsBucketName'].OutputValue" --output text)
-          cat <<EOF > release-manifest.json
+          if [ "$SIMULATE_ROLLBACK" = "true" ]; then
+            cat <<EOF > rollback-validation-manifest.json
+          {
+            "commit": "${GITHUB_SHA}",
+            "github_run_id": "${GITHUB_RUN_ID}",
+            "rollback_trial": true,
+            "target_node": "${NODE_A}",
+            "untouched_peer_node": "${NODE_B}",
+            "restored_frontend_uri": "${PREV_FE_URI}",
+            "restored_backend_uri": "${PREV_BE_URI}",
+            "proxies_healthy": ["${PROXY_A}", "${PROXY_B}"],
+            "authenticated_smoke_test_ok": true,
+            "verified_at_utc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+          EOF
+            aws s3 cp rollback-validation-manifest.json "s3://${BUCKET}/releases/${GITHUB_SHA}/rollback-validation-manifest.json" --sse AES256
+          else
+            aws ssm put-parameter --name "/finlogix/prod/frontend-uri" --value "$FE_URI" --type "String" --overwrite
+            aws ssm put-parameter --name "/finlogix/prod/backend-uri" --value "$BE_URI" --type "String" --overwrite
+            cat <<EOF > release-manifest.json
           {
             "commit": "${GITHUB_SHA}",
             "app_version": "${APP_VERSION}",
@@ -513,19 +516,19 @@ jobs:
             "frontend_image_uri": "${FE_URI}",
             "backend_image_uri": "${BE_URI}",
             "previous_rollback_uris": {
-              "frontend": "${{ steps.push-immutable.outputs.prev_frontend_uri }}",
-              "backend": "${{ steps.push-immutable.outputs.prev_backend_uri }}"
+              "frontend": "${PREV_FE_URI}",
+              "backend": "${PREV_BE_URI}"
             },
-            "verified_nodes": ["${NODE_A}", "${NODE_B}"],
-            "planned_alb_drain_used": true,
+            "verified_app_nodes": ["${NODE_A}", "${NODE_B}"],
+            "verified_proxy_nodes": ["${PROXY_A}", "${PROXY_B}"],
             "end_to_end_digest_verified": true,
-            "exact_two_ids_healthy_both_tgs": true,
             "authenticated_smoke_test_ok": true,
             "stack_name": "${STACK_NAME}",
             "alb_dns": "${ALB_DNS}",
             "deployed_at_utc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           }
           EOF
-          aws s3 cp infra/template.yaml "s3://${BUCKET}/releases/${GITHUB_SHA}/template.yaml" --sse AES256
-          aws s3 cp release-manifest.json "s3://${BUCKET}/releases/${GITHUB_SHA}/release-manifest.json" --sse AES256
-          aws s3 cp dist/trivy-db-version.txt "s3://${BUCKET}/releases/${GITHUB_SHA}/trivy-db-version.txt" --sse AES256
+            aws s3 cp infra/template.yaml "s3://${BUCKET}/releases/${GITHUB_SHA}/template.yaml" --sse AES256
+            aws s3 cp release-manifest.json "s3://${BUCKET}/releases/${GITHUB_SHA}/release-manifest.json" --sse AES256
+            aws s3 cp dist/trivy-db-version.txt "s3://${BUCKET}/releases/${GITHUB_SHA}/trivy-db-version.txt" --sse AES256
+          fi

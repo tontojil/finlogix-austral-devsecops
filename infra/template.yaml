@@ -1,10 +1,10 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
-  FinLogix Austral SpA - Plataforma Multi-AZ Resiliente DevSecOps v2.2.0 (LogixPortal + LogixPay-API).
-  VPC 10.20.0.0/16 en 2 AZs con 2 NAT Gateways, S3 Gateway VPC Endpoint privado, ALB publico con egress
-  acotado y drenaje de 15 s, nodos privados con Security Groups encadenados y UserData estatico,
-  contenedores Docker no-root por digest inmutable, secretos cifrados en AWS Secrets Manager, S3 cifrado
-  con ciclo de vida de revocaciones y CloudTrail con SourceArn.
+  FinLogix Austral SpA - Plataforma Multi-AZ Resiliente DevSecOps v2.3.0 (LogixPortal + LogixPay-API).
+  VPC 10.20.0.0/16 en 2 AZs con 2 NAT Gateways, S3 Gateway VPC Endpoint privado, ALB publico ->
+  capa de ingreso redundante Multi-AZ (ProxyNodeA/B con failover de lecturas idempotentes) ->
+  AppNodeA/B privados con Security Groups encadenados en 3 niveles, bucket S3 dedicado a revocaciones
+  con ciclo de vida 1 dia, 4 secretos KMS y CloudTrail con SourceArn.
 
 Parameters:
   ProjectName:
@@ -270,22 +270,68 @@ Resources:
         - Key: Name
           Value: !Sub "${ProjectName}-alb-sg"
 
-  AppSecurityGroup:
+  ProxySecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: "Security Group encadenado para nodos de aplicacion; solo acepta trafico desde ALBSecurityGroup"
+      GroupDescription: "Security Group de capa de ingreso redundante Multi-AZ; solo acepta trafico desde ALBSecurityGroup"
       VpcId: !Ref FinLogixVPC
       SecurityGroupIngress:
         - IpProtocol: tcp
           FromPort: 8080
           ToPort: 8080
           SourceSecurityGroupId: !Ref ALBSecurityGroup
-          Description: "Frontend LogixPortal (Nginx no-root) permitido solo desde el SG del ALB"
+          Description: "Ingreso Proxy Frontend permitido solo desde ALBSecurityGroup"
         - IpProtocol: tcp
           FromPort: 8000
           ToPort: 8000
           SourceSecurityGroupId: !Ref ALBSecurityGroup
-          Description: "Backend LogixPay-API (FastAPI no-root) permitido solo desde el SG del ALB"
+          Description: "Ingreso Proxy Backend permitido solo desde ALBSecurityGroup"
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          CidrIp: 10.20.11.0/24
+          Description: "Proxy hacia AppNodeA Frontend :8080"
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          CidrIp: 10.20.12.0/24
+          Description: "Proxy hacia AppNodeB Frontend :8080"
+        - IpProtocol: tcp
+          FromPort: 8000
+          ToPort: 8000
+          CidrIp: 10.20.11.0/24
+          Description: "Proxy hacia AppNodeA Backend :8000"
+        - IpProtocol: tcp
+          FromPort: 8000
+          ToPort: 8000
+          CidrIp: 10.20.12.0/24
+          Description: "Proxy hacia AppNodeB Backend :8000"
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: "Salida HTTPS 443 hacia repositorios y SSM"
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-proxy-sg"
+
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: "Security Group encadenado para nodos de aplicacion; solo acepta trafico desde ProxySecurityGroup"
+      VpcId: !Ref FinLogixVPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          SourceSecurityGroupId: !Ref ProxySecurityGroup
+          Description: "Frontend LogixPortal (Nginx no-root) permitido solo desde el SG de los proxies"
+        - IpProtocol: tcp
+          FromPort: 8000
+          ToPort: 8000
+          SourceSecurityGroupId: !Ref ProxySecurityGroup
+          Description: "Backend LogixPay-API (FastAPI no-root) permitido solo desde el SG de los proxies"
       SecurityGroupEgress:
         - IpProtocol: tcp
           FromPort: 443
@@ -447,7 +493,9 @@ Resources:
             Principal:
               Service: logging.s3.amazonaws.com
             Action: s3:PutObject
-            Resource: !Sub "${CloudTrailLogsBucket.Arn}/s3-access-logs/*"
+            Resource:
+              - !Sub "${CloudTrailLogsBucket.Arn}/s3-access-logs/*"
+              - !Sub "${CloudTrailLogsBucket.Arn}/s3-revocations-access-logs/*"
             Condition:
               StringEquals:
                 aws:SourceAccount: !Ref AWS::AccountId
@@ -514,6 +562,64 @@ Resources:
             Resource:
               - !GetAtt ArtifactsBackupBucket.Arn
               - !Sub "${ArtifactsBackupBucket.Arn}/*"
+
+  FinLogixRevocationsBucket:
+    Type: AWS::S3::Bucket
+    DependsOn: CloudTrailLogsBucketPolicy
+    Properties:
+      BucketName: !Sub "${ProjectName}-revocations-${AWS::AccountId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      LoggingConfiguration:
+        DestinationBucketName: !Ref CloudTrailLogsBucket
+        LogFilePrefix: s3-revocations-access-logs/
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireDedicatedRevocationMarkers1Day
+            Status: Enabled
+            ExpirationInDays: 1
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
+
+  FinLogixRevocationsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FinLogixRevocationsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EnforceTLSOnlyRevocations
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt FinLogixRevocationsBucket.Arn
+              - !Sub "${FinLogixRevocationsBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+          - Sid: DenyDestructiveRevocationsFromInstanceRole
+            Effect: Deny
+            Principal:
+              AWS: !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole"
+            Action:
+              - s3:DeleteBucket
+              - s3:DeleteObject
+              - s3:DeleteObjectVersion
+              - s3:PutBucketPublicAccessBlock
+              - s3:DeleteBucketPolicy
+            Resource:
+              - !GetAtt FinLogixRevocationsBucket.Arn
+              - !Sub "${FinLogixRevocationsBucket.Arn}/*"
 
   FinLogixCloudTrail:
     Type: AWS::CloudTrail::Trail
@@ -585,9 +691,9 @@ Resources:
         - Key: deregistration_delay.timeout_seconds
           Value: "15"
       Targets:
-        - Id: !Ref AppNodeA
+        - Id: !Ref ProxyNodeA
           Port: 8080
-        - Id: !Ref AppNodeB
+        - Id: !Ref ProxyNodeB
           Port: 8080
 
   BackendTargetGroup:
@@ -609,9 +715,9 @@ Resources:
         - Key: deregistration_delay.timeout_seconds
           Value: "15"
       Targets:
-        - Id: !Ref AppNodeA
+        - Id: !Ref ProxyNodeA
           Port: 8000
-        - Id: !Ref AppNodeB
+        - Id: !Ref ProxyNodeB
           Port: 8000
 
   ALBHttpListener:
@@ -666,6 +772,7 @@ Resources:
       - FinLogixClient2Secret
       - FinLogixJwtSecret
       - ArtifactsBackupBucketPolicy
+      - FinLogixRevocationsBucketPolicy
     Properties:
       InstanceType: t3.micro
       ImageId: !Ref LatestAmiId
@@ -714,6 +821,7 @@ Resources:
             -e JWT_SECRET_NAME=finlogix/prod/jwt-key \
             -e SSM_ISSUER_PARAM=${SsmIssuerParamName} \
             -e ARTIFACTS_BUCKET=${ArtifactsBackupBucket} \
+            -e REVOCATIONS_BUCKET=${FinLogixRevocationsBucket} \
             "$BE_URI"
           docker run -d --name logixportal --restart unless-stopped \
             --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
@@ -732,6 +840,7 @@ Resources:
       - FinLogixClient2Secret
       - FinLogixJwtSecret
       - ArtifactsBackupBucketPolicy
+      - FinLogixRevocationsBucketPolicy
     Properties:
       InstanceType: t3.micro
       ImageId: !Ref LatestAmiId
@@ -780,6 +889,7 @@ Resources:
             -e JWT_SECRET_NAME=finlogix/prod/jwt-key \
             -e SSM_ISSUER_PARAM=${SsmIssuerParamName} \
             -e ARTIFACTS_BUCKET=${ArtifactsBackupBucket} \
+            -e REVOCATIONS_BUCKET=${FinLogixRevocationsBucket} \
             "$BE_URI"
           docker run -d --name logixportal --restart unless-stopped \
             --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
@@ -788,6 +898,196 @@ Resources:
             --cap-drop=ALL --security-opt=no-new-privileges:true \
             -p 8080:8080 \
             "$FE_URI"
+
+  ProxyNodeA:
+    Type: AWS::EC2::Instance
+    DependsOn:
+      - DefaultPrivateRoute
+      - AppNodeA
+      - AppNodeB
+    Properties:
+      InstanceType: t3.micro
+      ImageId: !Ref LatestAmiId
+      IamInstanceProfile: !Ref ExistingInstanceProfileName
+      SubnetId: !Ref PrivateSubnetA
+      SecurityGroupIds:
+        - !Ref ProxySecurityGroup
+      Monitoring: true
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 16
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-proxy-az1a"
+        - Key: Project
+          Value: FinLogixAustral
+        - Key: Environment
+          Value: !Ref Environment
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf install -y docker
+          systemctl enable --now docker
+          mkdir -p /etc/finlogix-proxy
+          cat <<'NGXEOF' > /etc/finlogix-proxy/default.conf
+          log_format upstream_audit '$time_iso8601 $request_method $uri status=$status upstream_addr=$upstream_addr upstream_status=$upstream_status rt=$upstream_response_time';
+          upstream app_frontend {
+            server ${AppNodeA.PrivateIp}:8080 max_fails=1 fail_timeout=8s;
+            server ${AppNodeB.PrivateIp}:8080 max_fails=1 fail_timeout=8s;
+            keepalive 16;
+          }
+          upstream app_backend {
+            server ${AppNodeA.PrivateIp}:8000 max_fails=1 fail_timeout=8s;
+            server ${AppNodeB.PrivateIp}:8000 max_fails=1 fail_timeout=8s;
+            keepalive 16;
+          }
+          server {
+            listen 8080;
+            access_log /dev/stdout upstream_audit;
+            location / {
+              proxy_pass http://app_frontend;
+              proxy_http_version 1.1;
+              proxy_set_header Connection "";
+              proxy_set_header Host $host;
+              proxy_connect_timeout 1s;
+              proxy_read_timeout 2.5s;
+              proxy_send_timeout 2.5s;
+              proxy_next_upstream error timeout invalid_header http_502 http_503 http_504;
+              proxy_next_upstream_tries 2;
+              add_header X-FinLogix-Proxy-AZ "us-east-1a" always;
+            }
+          }
+          server {
+            listen 8000;
+            access_log /dev/stdout upstream_audit;
+            location / {
+              proxy_pass http://app_backend;
+              proxy_http_version 1.1;
+              proxy_set_header Connection "";
+              proxy_set_header Host $host;
+              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              proxy_connect_timeout 1s;
+              proxy_read_timeout 3s;
+              proxy_send_timeout 3s;
+              proxy_next_upstream error timeout invalid_header http_502 http_503 http_504;
+              proxy_next_upstream_tries 2;
+              add_header X-FinLogix-Proxy-AZ "us-east-1a" always;
+            }
+          }
+          NGXEOF
+          chmod 644 /etc/finlogix-proxy/default.conf
+          docker run -d --name finlogix-ingress-proxy --restart unless-stopped \
+            --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --tmpfs /var/cache/nginx:rw,noexec,nosuid,size=64m \
+            --tmpfs /var/run:rw,noexec,nosuid,size=16m \
+            --cap-drop=ALL --security-opt=no-new-privileges:true \
+            -p 8080:8080 -p 8000:8000 \
+            -v /etc/finlogix-proxy/default.conf:/etc/nginx/conf.d/default.conf:ro \
+            nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0
+
+  ProxyNodeB:
+    Type: AWS::EC2::Instance
+    DependsOn:
+      - DefaultPrivateRouteB
+      - AppNodeA
+      - AppNodeB
+    Properties:
+      InstanceType: t3.micro
+      ImageId: !Ref LatestAmiId
+      IamInstanceProfile: !Ref ExistingInstanceProfileName
+      SubnetId: !Ref PrivateSubnetB
+      SecurityGroupIds:
+        - !Ref ProxySecurityGroup
+      Monitoring: true
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 16
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-proxy-az1b"
+        - Key: Project
+          Value: FinLogixAustral
+        - Key: Environment
+          Value: !Ref Environment
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf install -y docker
+          systemctl enable --now docker
+          mkdir -p /etc/finlogix-proxy
+          cat <<'NGXEOF' > /etc/finlogix-proxy/default.conf
+          log_format upstream_audit '$time_iso8601 $request_method $uri status=$status upstream_addr=$upstream_addr upstream_status=$upstream_status rt=$upstream_response_time';
+          upstream app_frontend {
+            server ${AppNodeA.PrivateIp}:8080 max_fails=1 fail_timeout=8s;
+            server ${AppNodeB.PrivateIp}:8080 max_fails=1 fail_timeout=8s;
+            keepalive 16;
+          }
+          upstream app_backend {
+            server ${AppNodeA.PrivateIp}:8000 max_fails=1 fail_timeout=8s;
+            server ${AppNodeB.PrivateIp}:8000 max_fails=1 fail_timeout=8s;
+            keepalive 16;
+          }
+          server {
+            listen 8080;
+            access_log /dev/stdout upstream_audit;
+            location / {
+              proxy_pass http://app_frontend;
+              proxy_http_version 1.1;
+              proxy_set_header Connection "";
+              proxy_set_header Host $host;
+              proxy_connect_timeout 1s;
+              proxy_read_timeout 2.5s;
+              proxy_send_timeout 2.5s;
+              proxy_next_upstream error timeout invalid_header http_502 http_503 http_504;
+              proxy_next_upstream_tries 2;
+              add_header X-FinLogix-Proxy-AZ "us-east-1b" always;
+            }
+          }
+          server {
+            listen 8000;
+            access_log /dev/stdout upstream_audit;
+            location / {
+              proxy_pass http://app_backend;
+              proxy_http_version 1.1;
+              proxy_set_header Connection "";
+              proxy_set_header Host $host;
+              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              proxy_connect_timeout 1s;
+              proxy_read_timeout 3s;
+              proxy_send_timeout 3s;
+              proxy_next_upstream error timeout invalid_header http_502 http_503 http_504;
+              proxy_next_upstream_tries 2;
+              add_header X-FinLogix-Proxy-AZ "us-east-1b" always;
+            }
+          }
+          NGXEOF
+          chmod 644 /etc/finlogix-proxy/default.conf
+          docker run -d --name finlogix-ingress-proxy --restart unless-stopped \
+            --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --tmpfs /var/cache/nginx:rw,noexec,nosuid,size=64m \
+            --tmpfs /var/run:rw,noexec,nosuid,size=16m \
+            --cap-drop=ALL --security-opt=no-new-privileges:true \
+            -p 8080:8080 -p 8000:8000 \
+            -v /etc/finlogix-proxy/default.conf:/etc/nginx/conf.d/default.conf:ro \
+            nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0
 
 Outputs:
   VpcId:
@@ -838,3 +1138,18 @@ Outputs:
   S3GatewayEndpointId:
     Description: ID del Gateway VPC Endpoint privado hacia Amazon S3 en ambas tablas privadas
     Value: !Ref S3GatewayEndpoint
+  RevocationsBucketName:
+    Description: Bucket S3 dedicado exclusivamente a marcas de revocacion de sesiones (TTL 1 dia)
+    Value: !Ref FinLogixRevocationsBucket
+  ProxyNodeAId:
+    Description: Instance ID del proxy de ingreso privado en us-east-1a
+    Value: !Ref ProxyNodeA
+  ProxyNodeAPrivateIp:
+    Description: IP privada del proxy de ingreso en us-east-1a
+    Value: !GetAtt ProxyNodeA.PrivateIp
+  ProxyNodeBId:
+    Description: Instance ID del proxy de ingreso privado en us-east-1b
+    Value: !Ref ProxyNodeB
+  ProxyNodeBPrivateIp:
+    Description: IP privada del proxy de ingreso en us-east-1b
+    Value: !GetAtt ProxyNodeB.PrivateIp

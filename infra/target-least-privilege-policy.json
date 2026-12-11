@@ -1,0 +1,38 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadFinLogixAppSecretsOnly",
+      "Effect": "Allow",
+      "Action": "secretsmanager:GetSecretValue",
+      "Resource": "arn:aws:secretsmanager:us-east-1:508748654375:secret:finlogix/prod/*"
+    },
+    {
+      "Sid": "ReadJwtIssuerParamOnly",
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": "arn:aws:ssm:us-east-1:508748654375:parameter/finlogix/prod/jwt-issuer"
+    },
+    {
+      "Sid": "ListDedicatedRevocationsBucketForHeadBucketAnd404",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::finlogix-austral-revocations-508748654375"
+    },
+    {
+      "Sid": "ReadWriteRevocationMarkersOnly",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "Resource": "arn:aws:s3:::finlogix-austral-revocations-508748654375/session-revocations/*"
+    },
+    {
+      "Sid": "AppendOnlyAppAuditLogs",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::finlogix-austral-artifacts-508748654375/app-audit-logs/*"
+    }
+  ]
+}

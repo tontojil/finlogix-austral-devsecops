@@ -74,6 +74,7 @@ def mock_aws(monkeypatch):
     monkeypatch.setattr(api, "_ssm_client", ssm_mock)
     monkeypatch.setattr(api, "_s3_client", s3_mock)
     monkeypatch.setattr(api, "ARTIFACTS_BUCKET", "test-artifacts-bucket")
+    monkeypatch.setattr(api, "REVOCATIONS_BUCKET", "test-revocations-bucket")
     monkeypatch.setattr(api, "_SECRET_CACHE", {"loaded_at": 0.0, "expires_at": 0.0, "data": None})
     monkeypatch.setattr(api, "_S3_HEALTH_CACHE", {"checked_at": 0.0, "ok": False})
     monkeypatch.setattr(api, "_AUDIT_PERSIST_FAILURES", 0)
@@ -152,9 +153,9 @@ def test_revocation_200_401_and_503_fail_closed(mock_aws, monkeypatch):
     r_503 = client.get("/api/v1/liquidaciones", headers=hdrs)
     assert r_503.status_code == 503
 
-    # Si ARTIFACTS_BUCKET está vacío -> fail-closed 503
+    # Si REVOCATIONS_BUCKET está vacío -> fail-closed 503
     mock_aws["s3_state"]["fail_head_object"] = None
-    monkeypatch.setattr(api, "ARTIFACTS_BUCKET", "")
+    monkeypatch.setattr(api, "REVOCATIONS_BUCKET", "")
     r_empty = client.get("/api/v1/liquidaciones", headers=hdrs)
     assert r_empty.status_code == 503
 
