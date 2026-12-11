@@ -1,10 +1,10 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
-  FinLogix Austral SpA - Plataforma Multi-AZ Resiliente DevSecOps v2.1 (LogixPortal + LogixPay-API).
-  VPC 10.20.0.0/16 en 2 AZs con 2 NAT Gateways (uno por AZ), ALB publico con egress acotado,
-  nodos privados con Security Groups encadenados y UserData inmutable, contenedores Docker no-root
-  por digest inmutable, secretos cifrados en AWS Secrets Manager, S3 cifrado/versionado con
-  revocacion distribuida y logs de auditoria persistentes, y CloudTrail con SourceArn.
+  FinLogix Austral SpA - Plataforma Multi-AZ Resiliente DevSecOps v2.2.0 (LogixPortal + LogixPay-API).
+  VPC 10.20.0.0/16 en 2 AZs con 2 NAT Gateways, S3 Gateway VPC Endpoint privado, ALB publico con egress
+  acotado y drenaje de 15 s, nodos privados con Security Groups encadenados y UserData estatico,
+  contenedores Docker no-root por digest inmutable, secretos cifrados en AWS Secrets Manager, S3 cifrado
+  con ciclo de vida de revocaciones y CloudTrail con SourceArn.
 
 Parameters:
   ProjectName:
@@ -215,6 +215,16 @@ Resources:
     Properties:
       SubnetId: !Ref PrivateSubnetB
       RouteTableId: !Ref PrivateRouteTableB
+
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref FinLogixVPC
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3"
+      VpcEndpointType: Gateway
+      RouteTableIds:
+        - !Ref PrivateRouteTable
+        - !Ref PrivateRouteTableB
 
   # ============================================================================
   # 2. SECURITY GROUPS ENCADENADOS (NIST SC-7 - EGRESS ACOTADO EN ALB Y APP)
@@ -467,6 +477,12 @@ Resources:
             Status: Enabled
             NoncurrentVersionExpiration:
               NoncurrentDays: 30
+          - Id: ExpireRevocationMarkers1Day
+            Status: Enabled
+            Prefix: session-revocations/
+            ExpirationInDays: 1
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
 
   ArtifactsBackupBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -565,6 +581,9 @@ Resources:
       HealthCheckTimeoutSeconds: 3
       HealthyThresholdCount: 2
       UnhealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: "15"
       Targets:
         - Id: !Ref AppNodeA
           Port: 8080
@@ -586,6 +605,9 @@ Resources:
       HealthCheckTimeoutSeconds: 3
       HealthyThresholdCount: 2
       UnhealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: "15"
       Targets:
         - Id: !Ref AppNodeA
           Port: 8000
@@ -813,3 +835,6 @@ Outputs:
   Client2SecretArn:
     Description: ARN del secreto cifrado transportista TRANSP-LOSLAGOS en AWS Secrets Manager
     Value: !Ref FinLogixClient2Secret
+  S3GatewayEndpointId:
+    Description: ID del Gateway VPC Endpoint privado hacia Amazon S3 en ambas tablas privadas
+    Value: !Ref S3GatewayEndpoint

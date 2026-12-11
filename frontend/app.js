@@ -2,11 +2,18 @@
 
 let jwtToken = null;
 let sessionSeq = 0;
+let authInFlight = false;
 
 function clearElement(el) {
   while (el.firstChild) {
     el.removeChild(el.firstChild);
   }
+}
+
+function setAuthControlsDisabled(disabled) {
+  authInFlight = disabled;
+  document.getElementById("btnLiq").disabled = disabled;
+  document.getElementById("btnLogout").disabled = disabled;
 }
 
 async function checkHealth() {
@@ -37,11 +44,14 @@ async function login() {
   const username = document.getElementById("user").value.trim();
   const password = document.getElementById("pass").value;
 
-  // Invalida resultados previos y solicitudes en curso al cambiar de cuenta
+  // Invalida token anterior inmediatamente y bloquea consultas mientras cambia la sesión
   sessionSeq += 1;
   const currentSeq = sessionSeq;
+  jwtToken = null;
+  setAuthControlsDisabled(true);
   clearElement(wrap);
-  meta.textContent = "Sesión actualizada. Presione 'Consultar liquidaciones' para cargar registros del usuario actual.";
+  out.textContent = "Autenticando nueva sesión...";
+  meta.textContent = "Cambio de cuenta en curso; resultados previos descartados.";
 
   try {
     const res = await fetch("/api/v1/auth/login", {
@@ -56,14 +66,20 @@ async function login() {
     if (!res.ok) {
       jwtToken = null;
       out.textContent = `HTTP ${res.status}: ${data.detail || "No autorizado"}`;
+      meta.textContent = "Autenticación rechazada. Sin sesión activa.";
       return;
     }
     jwtToken = data.access_token;
     out.textContent = `Autenticado OK | Rol: ${data.role} | Tenant: ${data.tenant_id} | TTL ${data.expires_in_seconds}s | AZ: ${data.served_by.availability_zone}`;
+    meta.textContent = "Sesión actualizada. Presione 'Consultar liquidaciones' para cargar registros del usuario actual.";
   } catch (err) {
     if (currentSeq === sessionSeq) {
       jwtToken = null;
       out.textContent = String(err);
+    }
+  } finally {
+    if (currentSeq === sessionSeq) {
+      setAuthControlsDisabled(false);
     }
   }
 }
@@ -73,8 +89,9 @@ async function logout() {
   const wrap = document.getElementById("liqTableWrap");
   const meta = document.getElementById("liqMeta");
   sessionSeq += 1;
+  const currentSeq = sessionSeq;
   clearElement(wrap);
-  meta.textContent = "Requiere JWT válido y aplica aislamiento por rol y tenant (NIST IA-2 / AC-3).";
+  meta.textContent = "Requiere JWT válido con revocación distribuida y aislamiento por rol y tenant (NIST IA-2 / IA-8 / AC-3 / AC-12).";
 
   const tokenToRevoke = jwtToken;
   jwtToken = null;
@@ -90,13 +107,18 @@ async function logout() {
       headers: { Authorization: `Bearer ${tokenToRevoke}` },
     });
     const data = await res.json().catch(() => ({}));
+    if (currentSeq !== sessionSeq) {
+      return;
+    }
     if (res.ok) {
       out.textContent = `Sesión cerrada y token revocado en almacén compartido (jti: ${data.revoked_jti || "ok"}).`;
     } else {
       out.textContent = `Sesión eliminada localmente, pero el servidor respondió HTTP ${res.status}: ${data.detail || "error al revocar"}.`;
     }
   } catch (err) {
-    out.textContent = `Sesión eliminada localmente; error de red al notificar revocación al servidor: ${String(err)}`;
+    if (currentSeq === sessionSeq) {
+      out.textContent = `Sesión eliminada localmente; error de red al notificar revocación al servidor: ${String(err)}`;
+    }
   }
 }
 
@@ -138,6 +160,9 @@ function renderTable(wrap, rowsData) {
 }
 
 async function loadLiquidaciones() {
+  if (authInFlight) {
+    return;
+  }
   const meta = document.getElementById("liqMeta");
   const wrap = document.getElementById("liqTableWrap");
   const reqSeq = sessionSeq;
