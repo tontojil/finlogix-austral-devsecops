@@ -901,10 +901,7 @@ Resources:
 
   ProxyNodeA:
     Type: AWS::EC2::Instance
-    DependsOn:
-      - DefaultPrivateRoute
-      - AppNodeA
-      - AppNodeB
+    DependsOn: DefaultPrivateRoute
     Properties:
       InstanceType: t3.micro
       ImageId: !Ref LatestAmiId
@@ -996,10 +993,7 @@ Resources:
 
   ProxyNodeB:
     Type: AWS::EC2::Instance
-    DependsOn:
-      - DefaultPrivateRouteB
-      - AppNodeA
-      - AppNodeB
+    DependsOn: DefaultPrivateRouteB
     Properties:
       InstanceType: t3.micro
       ImageId: !Ref LatestAmiId
