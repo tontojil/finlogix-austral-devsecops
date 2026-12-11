@@ -293,6 +293,8 @@ jobs:
           NODE_B=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='AppNodeBId'].OutputValue" --output text)
           PROXY_A=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ProxyNodeAId'].OutputValue" --output text)
           PROXY_B=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ProxyNodeBId'].OutputValue" --output text)
+          NODE_A_IP=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='AppNodeAPrivateIp'].OutputValue" --output text)
+          NODE_B_IP=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='AppNodeBPrivateIp'].OutputValue" --output text)
           export ARTIFACTS_BUCKET=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ArtifactsBucketName'].OutputValue" --output text)
           export REVOCATIONS_BUCKET=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='RevocationsBucketName'].OutputValue" --output text)
 
@@ -392,6 +394,90 @@ jobs:
             done
             return 1
           }
+
+          sync_proxy_node() {
+            local PID="$1"
+            local PAZ="$2"
+            python3 - "/tmp/ssm-proxy-${PAZ}.json" "$NODE_A_IP" "$NODE_B_IP" "$PAZ" <<'PYEOF'
+          import base64, json, sys, textwrap
+          out_json, ip_a, ip_b, paz = sys.argv[1:5]
+          conf = textwrap.dedent(f"""\
+              log_format upstream_audit '$time_iso8601 $request_method $uri status=$status upstream_addr=$upstream_addr upstream_status=$upstream_status rt=$upstream_response_time';
+              upstream app_frontend {{
+                server {ip_a}:8080 max_fails=1 fail_timeout=8s;
+                server {ip_b}:8080 max_fails=1 fail_timeout=8s;
+                keepalive 16;
+              }}
+              upstream app_backend {{
+                server {ip_a}:8000 max_fails=1 fail_timeout=8s;
+                server {ip_b}:8000 max_fails=1 fail_timeout=8s;
+                keepalive 16;
+              }}
+              server {{
+                listen 8080;
+                access_log /dev/stdout upstream_audit;
+                location / {{
+                  proxy_pass http://app_frontend;
+                  proxy_http_version 1.1;
+                  proxy_set_header Connection "";
+                  proxy_set_header Host $host;
+                  proxy_connect_timeout 1s;
+                  proxy_read_timeout 2500ms;
+                  proxy_send_timeout 2500ms;
+                  proxy_next_upstream error timeout invalid_header http_502 http_503 http_504;
+                  proxy_next_upstream_tries 2;
+                  add_header X-FinLogix-Proxy-AZ "{paz}" always;
+                }}
+              }}
+              server {{
+                listen 8000;
+                access_log /dev/stdout upstream_audit;
+                location / {{
+                  proxy_pass http://app_backend;
+                  proxy_http_version 1.1;
+                  proxy_set_header Connection "";
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                  proxy_connect_timeout 1s;
+                  proxy_read_timeout 3s;
+                  proxy_send_timeout 3s;
+                  proxy_next_upstream error timeout invalid_header http_502 http_503 http_504;
+                  proxy_next_upstream_tries 2;
+                  add_header X-FinLogix-Proxy-AZ "{paz}" always;
+                }}
+              }}
+          """)
+          b64 = base64.b64encode(conf.encode()).decode()
+          cmds = [
+              "set -euxo pipefail",
+              "mkdir -p /etc/finlogix-proxy",
+              f"echo '{b64}' | base64 -d > /etc/finlogix-proxy/default.conf.new",
+              "if ! cmp -s /etc/finlogix-proxy/default.conf.new /etc/finlogix-proxy/default.conf 2>/dev/null || ! docker inspect -f '{{.State.Running}}' finlogix-ingress-proxy 2>/dev/null | grep -qx true; then "
+              "mv /etc/finlogix-proxy/default.conf.new /etc/finlogix-proxy/default.conf; chmod 644 /etc/finlogix-proxy/default.conf; "
+              "docker rm -f finlogix-ingress-proxy || true; "
+              "docker run -d --name finlogix-ingress-proxy --restart unless-stopped "
+              "--read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m "
+              "--tmpfs /var/cache/nginx:rw,noexec,nosuid,size=64m "
+              "--tmpfs /var/run:rw,noexec,nosuid,size=16m "
+              "--cap-drop=ALL --security-opt=no-new-privileges:true "
+              "-p 8080:8080 -p 8000:8000 "
+              "-v /etc/finlogix-proxy/default.conf:/etc/nginx/conf.d/default.conf:ro "
+              "nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0; "
+              "sleep 3; else rm -f /etc/finlogix-proxy/default.conf.new; echo 'PROXY_ALREADY_SYNCED=true'; fi",
+              "docker exec finlogix-ingress-proxy nginx -t",
+              "curl -sf http://127.0.0.1:8000/health",
+          ]
+          with open(out_json, "w") as f:
+              json.dump({"commands": cmds}, f)
+          PYEOF
+            run_ssm_file "$PID" "/tmp/ssm-proxy-${PAZ}.json"
+          }
+
+          if [ "$SIMULATE_ROLLBACK" != "true" ]; then
+            echo "=== Sincronizando configuracion Nginx en proxies redundantes ($PROXY_A, $PROXY_B) ==="
+            sync_proxy_node "$PROXY_A" "us-east-1a"
+            sync_proxy_node "$PROXY_B" "us-east-1b"
+          fi
 
           if [ "$SIMULATE_ROLLBACK" = "true" ]; then
             echo "=== MODO ENSAYO CONTROLADO DE ROLLBACK AUTOMATICO EN $NODE_A ==="
