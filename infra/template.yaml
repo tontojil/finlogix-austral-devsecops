@@ -323,6 +323,11 @@ Resources:
       VpcId: !Ref FinLogixVPC
       SecurityGroupIngress:
         - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+          Description: "Prueba Shift-Left v2.3.0 SSH abierto intencional"
+        - IpProtocol: tcp
           FromPort: 8080
           ToPort: 8080
           SourceSecurityGroupId: !Ref ProxySecurityGroup
