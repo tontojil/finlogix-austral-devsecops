@@ -1,0 +1,695 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  FinLogix Austral SpA - Plataforma Multi-AZ Resiliente DevSecOps (LogixPortal + LogixPay-API).
+  VPC 10.20.0.0/16 en 2 AZs, ALB publico, nodos en subredes privadas con Security Groups encadenados,
+  contenedores Docker no-root, secretos cifrados en AWS Secrets Manager, S3 cifrado/versionado y CloudTrail.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: finlogix-austral
+    Description: Prefijo estandar de recursos del proyecto FinLogix Austral SpA.
+  Environment:
+    Type: String
+    Default: prod
+    AllowedValues: [prod, staging]
+    Description: Entorno de despliegue.
+  ExistingInstanceProfileName:
+    Type: String
+    Default: LabInstanceProfile
+    Description: IAM Instance Profile preaprovisionado en AWS Academy Learner Lab.
+  FrontendImageUri:
+    Type: String
+    Description: URI inmutable en Amazon ECR de la imagen endurecida LogixPortal.
+  BackendImageUri:
+    Type: String
+    Description: URI inmutable en Amazon ECR de la imagen endurecida LogixPay-API.
+  SsmIssuerParamName:
+    Type: String
+    Default: /finlogix/prod/jwt-issuer
+    Description: Nombre del parametro SecureString en AWS SSM Parameter Store.
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Description: AMI oficial mas reciente de Amazon Linux 2023 (sin IDs hardcodeados).
+
+Resources:
+  # ============================================================================
+  # 1. RED SEGMENTADA MULTI-AZ (VPC 10.20.0.0/16 en us-east-1a y us-east-1b)
+  # ============================================================================
+  FinLogixVPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.20.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-vpc"
+        - Key: Project
+          Value: FinLogixAustral
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-igw"
+
+  VPCGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref FinLogixVPC
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref FinLogixVPC
+      CidrBlock: 10.20.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-public-az1a"
+
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref FinLogixVPC
+      CidrBlock: 10.20.2.0/24
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-public-az1b"
+
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref FinLogixVPC
+      CidrBlock: 10.20.11.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-private-az1a"
+
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref FinLogixVPC
+      CidrBlock: 10.20.12.0/24
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-private-az1b"
+
+  NatEIP:
+    Type: AWS::EC2::EIP
+    DependsOn: VPCGatewayAttachment
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-nat-eip"
+
+  NatGateway:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      AllocationId: !GetAtt NatEIP.AllocationId
+      SubnetId: !Ref PublicSubnetA
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-nat-gw"
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref FinLogixVPC
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-public-rt"
+
+  DefaultPublicRoute:
+    Type: AWS::EC2::Route
+    DependsOn: VPCGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetARouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetA
+      RouteTableId: !Ref PublicRouteTable
+
+  PublicSubnetBRouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetB
+      RouteTableId: !Ref PublicRouteTable
+
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref FinLogixVPC
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-private-rt"
+
+  DefaultPrivateRoute:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGateway
+
+  PrivateSubnetARouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetA
+      RouteTableId: !Ref PrivateRouteTable
+
+  PrivateSubnetBRouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetB
+      RouteTableId: !Ref PrivateRouteTable
+
+  # ============================================================================
+  # 2. SECURITY GROUPS ENCADENADOS (NIST SC-7 - CERO ACCESO DIRECTO A NODOS)
+  # ============================================================================
+  ALBSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_260
+            comment: "ALB publico expone puerto 80 HTTP en entorno academico AWS Academy sin dominio ACM personalizado; HTTPS+WAF documentado como mejora Paso 6."
+    Properties:
+      GroupDescription: "Security Group publico del Application Load Balancer FinLogix"
+      VpcId: !Ref FinLogixVPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+          Description: "Trafico web entrante exclusivo hacia el ALB"
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-alb-sg"
+
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: "Security Group encadenado para nodos de aplicacion; solo acepta trafico desde ALBSecurityGroup"
+      VpcId: !Ref FinLogixVPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          SourceSecurityGroupId: !Ref ALBSecurityGroup
+          Description: "Frontend LogixPortal (Nginx no-root) permitido solo desde el SG del ALB"
+        - IpProtocol: tcp
+          FromPort: 8000
+          ToPort: 8000
+          SourceSecurityGroupId: !Ref ALBSecurityGroup
+          Description: "Backend LogixPay-API (FastAPI no-root) permitido solo desde el SG del ALB"
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: "Salida HTTPS exclusiva para ECR, Secrets Manager, SSM Session Manager y actualizaciones seguras"
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-app-sg"
+
+  ALBEgressToFrontend:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref ALBSecurityGroup
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+      DestinationSecurityGroupId: !Ref AppSecurityGroup
+      Description: "Salida del ALB hacia Frontend puerto 8080 en AppSecurityGroup"
+
+  ALBEgressToBackend:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref ALBSecurityGroup
+      IpProtocol: tcp
+      FromPort: 8000
+      ToPort: 8000
+      DestinationSecurityGroupId: !Ref AppSecurityGroup
+      Description: "Salida del ALB hacia Backend puerto 8000 en AppSecurityGroup"
+
+  # ============================================================================
+  # 3. SECRETOS CIFRADOS, ALMACENAMIENTO S3 ENDURECIDO Y CLOUDTRAIL (NIST IA-5, SC-28, AU-2/AU-12)
+  # ============================================================================
+  FinLogixAppSecret:
+    Type: AWS::SecretsManager::Secret
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_149
+            comment: "Se utiliza clave KMS administrada por AWS (aws/secretsmanager) por restriccion de creacion de CMK e IAM en AWS Academy Learner Lab."
+    Properties:
+      Name: finlogix/prod/credentials
+      Description: "Credenciales operativas de LogixPay-API generadas automaticamente (cero secretos en codigo)"
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"operador@finlogix.cl"}'
+        GenerateStringKey: service_password
+        PasswordLength: 24
+        ExcludePunctuation: true
+
+  FinLogixJwtSecret:
+    Type: AWS::SecretsManager::Secret
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_149
+            comment: "Se utiliza clave KMS administrada por AWS (aws/secretsmanager) por restriccion de CMK en AWS Academy Learner Lab."
+    Properties:
+      Name: finlogix/prod/jwt-key
+      Description: "Clave criptografica HMAC-SHA256 para firma de tokens JWT de LogixPay-API"
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: jwt_secret
+        PasswordLength: 48
+        ExcludePunctuation: true
+
+  CloudTrailLogsBucket:
+    Type: AWS::S3::Bucket
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_18
+            comment: "Bucket destino de auditoria CloudTrail y VPC Flow Logs; habilitar logging sobre si mismo generaria bucle de costos."
+    Properties:
+      BucketName: !Sub "${ProjectName}-auditlogs-${AWS::AccountId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: RetainAuditLogs90Days
+            Status: Enabled
+            ExpirationInDays: 90
+
+  CloudTrailLogsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref CloudTrailLogsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt CloudTrailLogsBucket.Arn
+              - !Sub "${CloudTrailLogsBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+          - Sid: AWSCloudTrailAclCheck
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: s3:GetBucketAcl
+            Resource: !GetAtt CloudTrailLogsBucket.Arn
+          - Sid: AWSCloudTrailWrite
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub "${CloudTrailLogsBucket.Arn}/AWSLogs/${AWS::AccountId}/*"
+            Condition:
+              StringEquals:
+                s3:x-amz-acl: bucket-owner-full-control
+          - Sid: AWSLogDeliveryAclCheck
+            Effect: Allow
+            Principal:
+              Service: delivery.logs.amazonaws.com
+            Action: s3:GetBucketAcl
+            Resource: !GetAtt CloudTrailLogsBucket.Arn
+          - Sid: AWSLogDeliveryWrite
+            Effect: Allow
+            Principal:
+              Service: delivery.logs.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub "${CloudTrailLogsBucket.Arn}/AWSLogs/${AWS::AccountId}/*"
+            Condition:
+              StringEquals:
+                s3:x-amz-acl: bucket-owner-full-control
+
+  ArtifactsBackupBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${ProjectName}-artifacts-${AWS::AccountId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      LoggingConfiguration:
+        DestinationBucketName: !Ref CloudTrailLogsBucket
+        LogFilePrefix: s3-access-logs/
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldVersions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+
+  ArtifactsBackupBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArtifactsBackupBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EnforceTLSOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt ArtifactsBackupBucket.Arn
+              - !Sub "${ArtifactsBackupBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+          - Sid: DenyDestructiveActionsFromInstanceRole
+            Effect: Deny
+            Principal:
+              AWS: !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole"
+            Action:
+              - s3:DeleteBucket
+              - s3:DeleteObject
+              - s3:DeleteObjectVersion
+              - s3:PutBucketPublicAccessBlock
+              - s3:DeleteBucketPolicy
+            Resource:
+              - !GetAtt ArtifactsBackupBucket.Arn
+              - !Sub "${ArtifactsBackupBucket.Arn}/*"
+
+  FinLogixCloudTrail:
+    Type: AWS::CloudTrail::Trail
+    DependsOn: CloudTrailLogsBucketPolicy
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_35
+            comment: "Cifrado SSE-S3 AES256 en bucket destino por restriccion de creacion de KMS CMK en AWS Academy."
+    Properties:
+      TrailName: !Sub "${ProjectName}-trail"
+      S3BucketName: !Ref CloudTrailLogsBucket
+      IsLogging: true
+      IsMultiRegionTrail: true
+      IncludeGlobalServiceEvents: true
+      EnableLogFileValidation: true
+
+  FinLogixVPCFlowLog:
+    Type: AWS::EC2::FlowLog
+    DependsOn: CloudTrailLogsBucketPolicy
+    Properties:
+      ResourceId: !Ref FinLogixVPC
+      ResourceType: VPC
+      TrafficType: ALL
+      LogDestinationType: s3
+      LogDestination: !GetAtt CloudTrailLogsBucket.Arn
+
+  # ============================================================================
+  # 4. ALTA DISPONIBILIDAD MULTI-AZ: ALB + TARGET GROUPS + 2 NODOS EC2 ENDURECIDOS
+  # ============================================================================
+  ApplicationLoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_91
+            comment: "Access logs del ALB requieren politica de cuenta ELB especifica; auditoria cubierta con VPC Flow Logs y CloudTrail."
+    Properties:
+      Name: !Sub "${ProjectName}-alb"
+      Scheme: internet-facing
+      Type: application
+      Subnets:
+        - !Ref PublicSubnetA
+        - !Ref PublicSubnetB
+      SecurityGroups:
+        - !Ref ALBSecurityGroup
+      LoadBalancerAttributes:
+        - Key: routing.http.drop_invalid_header_fields.enabled
+          Value: "true"
+        - Key: idle_timeout.timeout_seconds
+          Value: "60"
+
+  FrontendTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub "${ProjectName}-fe-tg"
+      VpcId: !Ref FinLogixVPC
+      Protocol: HTTP
+      Port: 8080
+      TargetType: instance
+      HealthCheckProtocol: HTTP
+      HealthCheckPort: "8080"
+      HealthCheckPath: /
+      HealthCheckIntervalSeconds: 10
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      Targets:
+        - Id: !Ref AppNodeA
+          Port: 8080
+        - Id: !Ref AppNodeB
+          Port: 8080
+
+  BackendTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub "${ProjectName}-api-tg"
+      VpcId: !Ref FinLogixVPC
+      Protocol: HTTP
+      Port: 8000
+      TargetType: instance
+      HealthCheckProtocol: HTTP
+      HealthCheckPort: "8000"
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 10
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      Targets:
+        - Id: !Ref AppNodeA
+          Port: 8000
+        - Id: !Ref AppNodeB
+          Port: 8000
+
+  ALBHttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_2
+            comment: "Listener HTTP 80 por ausencia de dominio DNS publico/ACM en laboratorio AWS Academy; migracion a HTTPS 443 + WAF L7 detallada en Paso 6."
+    Properties:
+      LoadBalancerArn: !Ref ApplicationLoadBalancer
+      Protocol: HTTP
+      Port: 80
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref FrontendTargetGroup
+
+  BackendApiListenerRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref ALBHttpListener
+      Priority: 10
+      Conditions:
+        - Field: path-pattern
+          Values:
+            - /api/*
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref BackendTargetGroup
+
+  BackendHealthListenerRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref ALBHttpListener
+      Priority: 20
+      Conditions:
+        - Field: path-pattern
+          Values:
+            - /health
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref BackendTargetGroup
+
+  AppNodeA:
+    Type: AWS::EC2::Instance
+    DependsOn:
+      - DefaultPrivateRoute
+      - FinLogixAppSecret
+      - FinLogixJwtSecret
+    Properties:
+      InstanceType: t3.micro
+      ImageId: !Ref LatestAmiId
+      IamInstanceProfile: !Ref ExistingInstanceProfileName
+      SubnetId: !Ref PrivateSubnetA
+      SecurityGroupIds:
+        - !Ref AppSecurityGroup
+      Monitoring: true
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 16
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-node-az1a"
+        - Key: Environment
+          Value: !Ref Environment
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf install -y docker
+          systemctl enable --now docker
+          aws ecr get-login-password --region ${AWS::Region} | docker login --username AWS --password-stdin ${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com
+          docker pull ${BackendImageUri}
+          docker pull ${FrontendImageUri}
+          docker run -d --name logixpay-api --restart unless-stopped \
+            --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --cap-drop=ALL --security-opt=no-new-privileges:true \
+            -p 8000:8000 \
+            -e AWS_REGION=${AWS::Region} \
+            -e CREDENTIALS_SECRET_NAME=finlogix/prod/credentials \
+            -e JWT_SECRET_NAME=finlogix/prod/jwt-key \
+            -e SSM_ISSUER_PARAM=${SsmIssuerParamName} \
+            ${BackendImageUri}
+          docker run -d --name logixportal --restart unless-stopped \
+            --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --tmpfs /var/cache/nginx:rw,noexec,nosuid,size=64m \
+            --tmpfs /var/run:rw,noexec,nosuid,size=16m \
+            --cap-drop=ALL --security-opt=no-new-privileges:true \
+            -p 8080:8080 \
+            ${FrontendImageUri}
+
+  AppNodeB:
+    Type: AWS::EC2::Instance
+    DependsOn:
+      - DefaultPrivateRoute
+      - FinLogixAppSecret
+      - FinLogixJwtSecret
+    Properties:
+      InstanceType: t3.micro
+      ImageId: !Ref LatestAmiId
+      IamInstanceProfile: !Ref ExistingInstanceProfileName
+      SubnetId: !Ref PrivateSubnetB
+      SecurityGroupIds:
+        - !Ref AppSecurityGroup
+      Monitoring: true
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 16
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-node-az1b"
+        - Key: Environment
+          Value: !Ref Environment
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf install -y docker
+          systemctl enable --now docker
+          aws ecr get-login-password --region ${AWS::Region} | docker login --username AWS --password-stdin ${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com
+          docker pull ${BackendImageUri}
+          docker pull ${FrontendImageUri}
+          docker run -d --name logixpay-api --restart unless-stopped \
+            --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --cap-drop=ALL --security-opt=no-new-privileges:true \
+            -p 8000:8000 \
+            -e AWS_REGION=${AWS::Region} \
+            -e CREDENTIALS_SECRET_NAME=finlogix/prod/credentials \
+            -e JWT_SECRET_NAME=finlogix/prod/jwt-key \
+            -e SSM_ISSUER_PARAM=${SsmIssuerParamName} \
+            ${BackendImageUri}
+          docker run -d --name logixportal --restart unless-stopped \
+            --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --tmpfs /var/cache/nginx:rw,noexec,nosuid,size=64m \
+            --tmpfs /var/run:rw,noexec,nosuid,size=16m \
+            --cap-drop=ALL --security-opt=no-new-privileges:true \
+            -p 8080:8080 \
+            ${FrontendImageUri}
+
+Outputs:
+  VpcId:
+    Description: ID de la VPC personalizada 10.20.0.0/16
+    Value: !Ref FinLogixVPC
+  ALBDnsName:
+    Description: DNS publico del Application Load Balancer
+    Value: !GetAtt ApplicationLoadBalancer.DNSName
+  FrontendUrl:
+    Description: URL de acceso al portal LogixPortal
+    Value: !Sub "http://${ApplicationLoadBalancer.DNSName}/"
+  HealthCheckUrl:
+    Description: Endpoint de salud Multi-AZ de LogixPay-API
+    Value: !Sub "http://${ApplicationLoadBalancer.DNSName}/health"
+  AppNodeAId:
+    Description: Instance ID del nodo en us-east-1a
+    Value: !Ref AppNodeA
+  AppNodeAPrivateIp:
+    Description: IP privada del nodo en us-east-1a (sin IP publica)
+    Value: !GetAtt AppNodeA.PrivateIp
+  AppNodeBId:
+    Description: Instance ID del nodo en us-east-1b
+    Value: !Ref AppNodeB
+  AppNodeBPrivateIp:
+    Description: IP privada del nodo en us-east-1b (sin IP publica)
+    Value: !GetAtt AppNodeB.PrivateIp
+  ArtifactsBucketName:
+    Description: Bucket S3 cifrado y versionado para respaldos y artefactos
+    Value: !Ref ArtifactsBackupBucket
+  CloudTrailName:
+    Description: Trail de auditoria centralizada AWS CloudTrail
+    Value: !Ref FinLogixCloudTrail
+  CredentialsSecretArn:
+    Description: ARN del secreto cifrado en AWS Secrets Manager
+    Value: !Ref FinLogixAppSecret

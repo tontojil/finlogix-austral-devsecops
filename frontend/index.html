@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LogixPortal — FinLogix Austral SpA</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --accent:#0ea5e9; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --text:#f8fafc; --muted:#94a3b8; }
+    * { box-sizing: border-box; font-family: Arial, Helvetica, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 24px; }
+    .wrap { max-width: 980px; margin: 0 auto; }
+    header { display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #334155; padding-bottom:16px; margin-bottom:20px; }
+    h1 { margin:0; font-size:22px; color:#38bdf8; }
+    .sub { color:var(--muted); font-size:13px; margin-top:4px; }
+    .badge { padding:6px 12px; border-radius:999px; font-size:12px; font-weight:bold; background:#334155; }
+    .badge.ok { background:rgba(34,197,94,.2); color:var(--ok); border:1px solid var(--ok); }
+    .badge.err { background:rgba(239,68,68,.2); color:var(--err); border:1px solid var(--err); }
+    .grid { display:grid; grid-template-columns: 1fr 1fr; gap:16px; margin-bottom:16px; }
+    .card { background:var(--card); border:1px solid #334155; border-radius:10px; padding:18px; }
+    h2 { margin:0 0 12px 0; font-size:16px; color:#e2e8f0; }
+    label { display:block; font-size:12px; color:var(--muted); margin-bottom:4px; }
+    input { width:100%; padding:10px; border-radius:6px; border:1px solid #475569; background:#0f172a; color:var(--text); margin-bottom:10px; }
+    button { background:var(--accent); color:#0f172a; font-weight:bold; border:none; padding:10px 14px; border-radius:6px; cursor:pointer; margin-right:8px; }
+    button.sec { background:#334155; color:var(--text); }
+    pre { background:#020617; padding:12px; border-radius:6px; overflow:auto; font-size:12px; color:#cbd5e1; margin:10px 0 0 0; }
+    table { width:100%; border-collapse:collapse; margin-top:10px; font-size:13px; }
+    th, td { text-align:left; padding:8px; border-bottom:1px solid #334155; }
+    th { color:#38bdf8; }
+    @media (max-width:720px){ .grid{ grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>LogixPortal — FinLogix Austral SpA</h1>
+        <div class="sub">Plataforma Multi-AZ de Liquidación y Trazabilidad de Carga | DevSecOps AWS CloudFormation</div>
+      </div>
+      <span id="healthBadge" class="badge">Consultando /health...</span>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <h2>1. Estado Multi-AZ (GET /health)</h2>
+        <button class="sec" onclick="checkHealth()">Refrescar estado</button>
+        <pre id="healthOut">Cargando...</pre>
+      </section>
+
+      <section class="card">
+        <h2>2. Autenticación Segura (POST /api/v1/auth/login)</h2>
+        <label for="user">Usuario operador</label>
+        <input id="user" type="text" placeholder="operador@finlogix.cl" value="operador@finlogix.cl" />
+        <label for="pass">Contraseña (gestionada en AWS Secrets Manager)</label>
+        <input id="pass" type="password" placeholder="Ingrese contraseña" />
+        <button onclick="login()">Iniciar sesión JWT</button>
+        <button class="sec" onclick="logout()">Cerrar sesión</button>
+        <pre id="authOut">Sin sesión activa.</pre>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>3. Consulta Protegida de Liquidaciones (GET /api/v1/liquidaciones)</h2>
+      <button onclick="loadLiquidaciones()">Consultar liquidaciones</button>
+      <div id="liqMeta" class="sub" style="margin-top:8px;">Requiere JWT válido emitido por LogixPay-API (NIST IA-2 / AC-3).</div>
+      <div id="liqTableWrap"></div>
+    </section>
+  </div>
+
+  <script>
+    let jwtToken = null;
+
+    async function checkHealth() {
+      const badge = document.getElementById("healthBadge");
+      const out = document.getElementById("healthOut");
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        badge.textContent = `ONLINE · ${data.availability_zone} (${data.instance_id})`;
+        badge.className = "badge ok";
+        out.textContent = JSON.stringify(data, null, 2);
+      } catch (err) {
+        badge.textContent = "OFFLINE";
+        badge.className = "badge err";
+        out.textContent = String(err);
+      }
+    }
+
+    async function login() {
+      const out = document.getElementById("authOut");
+      const username = document.getElementById("user").value.trim();
+      const password = document.getElementById("pass").value;
+      try {
+        const res = await fetch("/api/v1/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username, password })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          jwtToken = null;
+          out.textContent = `HTTP ${res.status}: ${JSON.stringify(data, null, 2)}`;
+          return;
+        }
+        jwtToken = data.access_token;
+        out.textContent = `Autenticado OK (TTL ${data.expires_in_seconds}s) | Nodo: ${data.served_by.availability_zone} (${data.served_by.instance_id})`;
+      } catch (err) {
+        out.textContent = String(err);
+      }
+    }
+
+    function logout() {
+      jwtToken = null;
+      document.getElementById("authOut").textContent = "Sesión cerrada.";
+      document.getElementById("liqTableWrap").innerHTML = "";
+    }
+
+    async function loadLiquidaciones() {
+      const meta = document.getElementById("liqMeta");
+      const wrap = document.getElementById("liqTableWrap");
+      const headers = jwtToken ? { "Authorization": `Bearer ${jwtToken}` } : {};
+      try {
+        const res = await fetch("/api/v1/liquidaciones", { headers });
+        const data = await res.json();
+        if (!res.ok) {
+          meta.textContent = `Acceso denegado (HTTP ${res.status}): ${data.detail || "No autorizado"}`;
+          wrap.innerHTML = "";
+          return;
+        }
+        meta.textContent = `Usuario: ${data.authenticated_user} | Rol: ${data.role} | Atendido por: ${data.served_by.availability_zone} (${data.served_by.instance_id})`;
+        const rows = data.liquidaciones.map(l => `
+          <tr>
+            <td>${l.id}</td>
+            <td>${l.guia_despacho}</td>
+            <td>${l.transportista}</td>
+            <td>${l.cliente}</td>
+            <td>${l.ruta}</td>
+            <td>$${Number(l.monto_clp).toLocaleString("es-CL")}</td>
+            <td>${l.estado}</td>
+          </tr>`).join("");
+        wrap.innerHTML = `<table><thead><tr><th>ID</th><th>Guía</th><th>Transportista</th><th>Cliente</th><th>Ruta</th><th>Monto CLP</th><th>Estado</th></tr></thead><tbody>${rows}</tbody></table>`;
+      } catch (err) {
+        meta.textContent = String(err);
+      }
+    }
+
+    checkHealth();
+  </script>
+</body>
+</html>

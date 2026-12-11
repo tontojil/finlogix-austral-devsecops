@@ -1,0 +1,176 @@
+name: DevSecOps Pipeline - FinLogix Austral SpA
+
+on:
+  push:
+    branches: ["main", "test/*"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+env:
+  AWS_REGION: us-east-1
+  STACK_NAME: finlogix-austral-prod
+  ECR_FRONTEND_REPO: finlogix/logixportal
+  ECR_BACKEND_REPO: finlogix/logixpay-api
+
+jobs:
+  # ============================================================================
+  # SECURITY GATE 1: GITLEAKS (Escaneo de secretos en codigo e historial Git)
+  # ============================================================================
+  gate-1-gitleaks:
+    name: "Gate 1 - Gitleaks (Secret Scanning)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout completo del repositorio
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Instalar y ejecutar Gitleaks
+        run: |
+          GITLEAKS_VER="8.21.2"
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VER}/gitleaks_${GITLEAKS_VER}_linux_x64.tar.gz" | tar -xz -C /usr/local/bin gitleaks
+          gitleaks version
+          gitleaks detect --source . --verbose --redact --exit-code 1
+
+  # ============================================================================
+  # SECURITY GATE 2: CFN-LINT + CHECKOV (Auditoria estatica IaC CloudFormation)
+  # ============================================================================
+  gate-2-iac-audit:
+    name: "Gate 2 - cfn-lint + Checkov (CloudFormation IaC)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validar sintaxis y esquema CloudFormation con cfn-lint
+        run: |
+          pip install --quiet cfn-lint
+          cfn-lint --version
+          cfn-lint infra/template.yaml
+
+      - name: Auditar postura de seguridad IaC con Checkov
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          file: infra/template.yaml
+          framework: cloudformation
+          soft_fail: false
+          output_format: cli
+
+  # ============================================================================
+  # SECURITY GATE 3: TRIVY (Escaneo de vulnerabilidades CRITICAL en contenedores)
+  # ============================================================================
+  gate-3-trivy-containers:
+    name: "Gate 3 - Trivy (Container Vulnerability Scan)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Construir imagen Docker endurecida LogixPortal (Frontend)
+        run: docker build -t logixportal:ci ./frontend
+
+      - name: Construir imagen Docker endurecida LogixPay-API (Backend)
+        run: docker build -t logixpay-api:ci ./backend
+
+      - name: Escanear imagen LogixPortal con Trivy (bloquea en CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "logixportal:ci"
+          format: "table"
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL"
+
+      - name: Escanear imagen LogixPay-API con Trivy (bloquea en CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "logixpay-api:ci"
+          format: "table"
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL"
+
+  # ============================================================================
+  # JOB 4: DESPLIEGUE AUTOMATIZADO EN AWS (Solo si los 3 Security Gates pasan)
+  # ============================================================================
+  deploy-aws:
+    name: "Deploy - Amazon ECR + AWS CloudFormation Multi-AZ"
+    runs-on: ubuntu-latest
+    needs: [gate-1-gitleaks, gate-2-iac-audit, gate-3-trivy-containers]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar credenciales temporales AWS Academy (Secrets)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Garantizar repositorios privados Amazon ECR y parametro SSM SecureString
+        run: |
+          for REPO in "$ECR_FRONTEND_REPO" "$ECR_BACKEND_REPO"; do
+            aws ecr describe-repositories --repository-names "$REPO" >/dev/null 2>&1 || \
+              aws ecr create-repository \
+                --repository-name "$REPO" \
+                --image-scanning-configuration scanOnPush=true \
+                --encryption-configuration encryptionType=AES256
+          done
+          aws ssm put-parameter \
+            --name "/finlogix/prod/jwt-issuer" \
+            --value "finlogix-austral-prod" \
+            --type "SecureString" \
+            --overwrite
+
+      - name: Iniciar sesion en Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Construir y publicar imagenes inmutables en Amazon ECR
+        id: build-push
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          FE_URI="${ECR_REGISTRY}/${ECR_FRONTEND_REPO}:${IMAGE_TAG}"
+          BE_URI="${ECR_REGISTRY}/${ECR_BACKEND_REPO}:${IMAGE_TAG}"
+          docker build -t "$FE_URI" ./frontend
+          docker build -t "$BE_URI" ./backend
+          docker push "$FE_URI"
+          docker push "$BE_URI"
+          echo "frontend_uri=$FE_URI" >> "$GITHUB_OUTPUT"
+          echo "backend_uri=$BE_URI" >> "$GITHUB_OUTPUT"
+
+      - name: Desplegar stack Multi-AZ con AWS CloudFormation
+        run: |
+          aws cloudformation deploy \
+            --stack-name "$STACK_NAME" \
+            --template-file infra/template.yaml \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides \
+              FrontendImageUri="${{ steps.build-push.outputs.frontend_uri }}" \
+              BackendImageUri="${{ steps.build-push.outputs.backend_uri }}" \
+              ExistingInstanceProfileName="LabInstanceProfile"
+
+      - name: Publicar outputs del stack y respaldar plantilla en S3 versionado
+        run: |
+          aws cloudformation describe-stacks \
+            --stack-name "$STACK_NAME" \
+            --query "Stacks[0].Outputs" --output table
+          BUCKET=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ArtifactsBucketName'].OutputValue" --output text)
+          aws s3 cp infra/template.yaml "s3://${BUCKET}/cloudformation/template-${GITHUB_SHA}.yaml" --sse AES256
