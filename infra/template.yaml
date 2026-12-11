@@ -1,9 +1,10 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
-  FinLogix Austral SpA - Plataforma Multi-AZ Resiliente DevSecOps v2 (LogixPortal + LogixPay-API).
+  FinLogix Austral SpA - Plataforma Multi-AZ Resiliente DevSecOps v2.1 (LogixPortal + LogixPay-API).
   VPC 10.20.0.0/16 en 2 AZs con 2 NAT Gateways (uno por AZ), ALB publico con egress acotado,
-  nodos privados con Security Groups encadenados, contenedores Docker no-root por digest inmutable,
-  secretos cifrados en AWS Secrets Manager, S3 cifrado/versionado y CloudTrail con SourceArn.
+  nodos privados con Security Groups encadenados y UserData inmutable, contenedores Docker no-root
+  por digest inmutable, secretos cifrados en AWS Secrets Manager, S3 cifrado/versionado con
+  revocacion distribuida y logs de auditoria persistentes, y CloudTrail con SourceArn.
 
 Parameters:
   ProjectName:
@@ -19,12 +20,14 @@ Parameters:
     Type: String
     Default: LabInstanceProfile
     Description: IAM Instance Profile preaprovisionado en AWS Academy Learner Lab.
-  FrontendImageUri:
+  FrontendImageParamName:
     Type: String
-    Description: URI inmutable con digest sha256 en Amazon ECR para LogixPortal.
-  BackendImageUri:
+    Default: /finlogix/prod/frontend-uri
+    Description: Parametro SSM que almacena el URI inmutable sha256 de LogixPortal en ECR.
+  BackendImageParamName:
     Type: String
-    Description: URI inmutable con digest sha256 en Amazon ECR para LogixPay-API.
+    Default: /finlogix/prod/backend-uri
+    Description: Parametro SSM que almacena el URI inmutable sha256 de LogixPay-API en ECR.
   SsmIssuerParamName:
     Type: String
     Default: /finlogix/prod/jwt-issuer
@@ -318,6 +321,22 @@ Resources:
         PasswordLength: 24
         ExcludePunctuation: true
 
+  FinLogixClient2Secret:
+    Type: AWS::SecretsManager::Secret
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_149
+            comment: "Clave KMS administrada por AWS (aws/secretsmanager) por restriccion de creacion de CMK en AWS Academy."
+    Properties:
+      Name: finlogix/prod/client2-credentials
+      Description: "Credenciales de segunda cuenta transportista (tenant TRANSP-LOSLAGOS) para aislamiento bidireccional"
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"cliente.loslagos@finlogix.cl"}'
+        GenerateStringKey: client2_password
+        PasswordLength: 24
+        ExcludePunctuation: true
+
   FinLogixJwtSecret:
     Type: AWS::SecretsManager::Secret
     Metadata:
@@ -542,8 +561,8 @@ Resources:
       HealthCheckProtocol: HTTP
       HealthCheckPort: "8080"
       HealthCheckPath: /
-      HealthCheckIntervalSeconds: 10
-      HealthCheckTimeoutSeconds: 5
+      HealthCheckIntervalSeconds: 5
+      HealthCheckTimeoutSeconds: 3
       HealthyThresholdCount: 2
       UnhealthyThresholdCount: 2
       Targets:
@@ -563,8 +582,8 @@ Resources:
       HealthCheckProtocol: HTTP
       HealthCheckPort: "8000"
       HealthCheckPath: /health
-      HealthCheckIntervalSeconds: 10
-      HealthCheckTimeoutSeconds: 5
+      HealthCheckIntervalSeconds: 5
+      HealthCheckTimeoutSeconds: 3
       HealthyThresholdCount: 2
       UnhealthyThresholdCount: 2
       Targets:
@@ -622,7 +641,9 @@ Resources:
       - DefaultPrivateRoute
       - FinLogixAppSecret
       - FinLogixClientSecret
+      - FinLogixClient2Secret
       - FinLogixJwtSecret
+      - ArtifactsBackupBucketPolicy
     Properties:
       InstanceType: t3.micro
       ImageId: !Ref LatestAmiId
@@ -655,9 +676,11 @@ Resources:
           set -euxo pipefail
           dnf install -y docker
           systemctl enable --now docker
+          BE_URI=$(aws ssm get-parameter --region ${AWS::Region} --name "${BackendImageParamName}" --query "Parameter.Value" --output text)
+          FE_URI=$(aws ssm get-parameter --region ${AWS::Region} --name "${FrontendImageParamName}" --query "Parameter.Value" --output text)
           aws ecr get-login-password --region ${AWS::Region} | docker login --username AWS --password-stdin ${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com
-          docker pull ${BackendImageUri}
-          docker pull ${FrontendImageUri}
+          docker pull "$BE_URI"
+          docker pull "$FE_URI"
           docker run -d --name logixpay-api --restart unless-stopped \
             --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
             --cap-drop=ALL --security-opt=no-new-privileges:true \
@@ -665,16 +688,18 @@ Resources:
             -e AWS_REGION=${AWS::Region} \
             -e CREDENTIALS_SECRET_NAME=finlogix/prod/credentials \
             -e CLIENT_SECRET_NAME=finlogix/prod/client-credentials \
+            -e CLIENT2_SECRET_NAME=finlogix/prod/client2-credentials \
             -e JWT_SECRET_NAME=finlogix/prod/jwt-key \
             -e SSM_ISSUER_PARAM=${SsmIssuerParamName} \
-            ${BackendImageUri}
+            -e ARTIFACTS_BUCKET=${ArtifactsBackupBucket} \
+            "$BE_URI"
           docker run -d --name logixportal --restart unless-stopped \
             --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
             --tmpfs /var/cache/nginx:rw,noexec,nosuid,size=64m \
             --tmpfs /var/run:rw,noexec,nosuid,size=16m \
             --cap-drop=ALL --security-opt=no-new-privileges:true \
             -p 8080:8080 \
-            ${FrontendImageUri}
+            "$FE_URI"
 
   AppNodeB:
     Type: AWS::EC2::Instance
@@ -682,7 +707,9 @@ Resources:
       - DefaultPrivateRouteB
       - FinLogixAppSecret
       - FinLogixClientSecret
+      - FinLogixClient2Secret
       - FinLogixJwtSecret
+      - ArtifactsBackupBucketPolicy
     Properties:
       InstanceType: t3.micro
       ImageId: !Ref LatestAmiId
@@ -715,9 +742,11 @@ Resources:
           set -euxo pipefail
           dnf install -y docker
           systemctl enable --now docker
+          BE_URI=$(aws ssm get-parameter --region ${AWS::Region} --name "${BackendImageParamName}" --query "Parameter.Value" --output text)
+          FE_URI=$(aws ssm get-parameter --region ${AWS::Region} --name "${FrontendImageParamName}" --query "Parameter.Value" --output text)
           aws ecr get-login-password --region ${AWS::Region} | docker login --username AWS --password-stdin ${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com
-          docker pull ${BackendImageUri}
-          docker pull ${FrontendImageUri}
+          docker pull "$BE_URI"
+          docker pull "$FE_URI"
           docker run -d --name logixpay-api --restart unless-stopped \
             --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
             --cap-drop=ALL --security-opt=no-new-privileges:true \
@@ -725,16 +754,18 @@ Resources:
             -e AWS_REGION=${AWS::Region} \
             -e CREDENTIALS_SECRET_NAME=finlogix/prod/credentials \
             -e CLIENT_SECRET_NAME=finlogix/prod/client-credentials \
+            -e CLIENT2_SECRET_NAME=finlogix/prod/client2-credentials \
             -e JWT_SECRET_NAME=finlogix/prod/jwt-key \
             -e SSM_ISSUER_PARAM=${SsmIssuerParamName} \
-            ${BackendImageUri}
+            -e ARTIFACTS_BUCKET=${ArtifactsBackupBucket} \
+            "$BE_URI"
           docker run -d --name logixportal --restart unless-stopped \
             --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
             --tmpfs /var/cache/nginx:rw,noexec,nosuid,size=64m \
             --tmpfs /var/run:rw,noexec,nosuid,size=16m \
             --cap-drop=ALL --security-opt=no-new-privileges:true \
             -p 8080:8080 \
-            ${FrontendImageUri}
+            "$FE_URI"
 
 Outputs:
   VpcId:
@@ -777,5 +808,8 @@ Outputs:
     Description: ARN del secreto cifrado operador en AWS Secrets Manager
     Value: !Ref FinLogixAppSecret
   ClientSecretArn:
-    Description: ARN del secreto cifrado transportista en AWS Secrets Manager
+    Description: ARN del secreto cifrado transportista TRANSP-ARAUCANIA en AWS Secrets Manager
     Value: !Ref FinLogixClientSecret
+  Client2SecretArn:
+    Description: ARN del secreto cifrado transportista TRANSP-LOSLAGOS en AWS Secrets Manager
+    Value: !Ref FinLogixClient2Secret

@@ -25,7 +25,7 @@
 
       <section class="card">
         <h2>2. Autenticación Segura (POST /api/v1/auth/login)</h2>
-        <label for="user">Usuario (operador@finlogix.cl o cliente.araucania@finlogix.cl)</label>
+        <label for="user">Usuario (operador@finlogix.cl, cliente.araucania@finlogix.cl o cliente.loslagos@finlogix.cl)</label>
         <input id="user" type="text" placeholder="operador@finlogix.cl" value="operador@finlogix.cl" />
         <label for="pass">Contraseña (gestionada en AWS Secrets Manager)</label>
         <input id="pass" type="password" placeholder="Ingrese contraseña" />
@@ -38,7 +38,7 @@
     <section class="card">
       <h2>3. Consulta Protegida de Liquidaciones (GET /api/v1/liquidaciones)</h2>
       <button id="btnLiq" type="button">Consultar liquidaciones</button>
-      <div id="liqMeta" class="sub meta-gap">Requiere JWT válido y aplica aislamiento por rol y tenant (NIST IA-2 / AC-3).</div>
+      <div id="liqMeta" class="sub meta-gap">Requiere JWT válido con revocación distribuida y aislamiento por rol y tenant (NIST IA-2 / IA-8 / AC-3 / AC-12).</div>
       <div id="liqTableWrap"></div>
     </section>
   </div>

@@ -3,6 +3,9 @@ name: DevSecOps Pipeline - FinLogix Austral SpA
 on:
   push:
     branches: ["main", "test/*"]
+    paths-ignore:
+      - "evidencias/**"
+      - "README.md"
   pull_request:
     branches: ["main"]
   workflow_dispatch:
@@ -15,9 +18,9 @@ env:
   STACK_NAME: finlogix-austral-prod
   ECR_FRONTEND_REPO: finlogix/logixportal
   ECR_BACKEND_REPO: finlogix/logixpay-api
-  APP_VERSION: "2.0.0"
+  APP_VERSION: "2.1.0"
   GITLEAKS_VERSION: "8.21.2"
-  TRIVY_IMAGE: "aquasec/trivy:0.58.2"
+  TRIVY_IMAGE: "aquasec/trivy:0.58.2@sha256:665030f4d33a82c1e8d9d5e0453365842236723c1ee5cc3becca698268e66a56"
   CFN_LINT_VERSION: "1.63.0"
 
 jobs:
@@ -29,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout completo del repositorio
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -48,10 +51,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout del repositorio
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Configurar Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
 
@@ -62,7 +65,7 @@ jobs:
           cfn-lint infra/template.yaml
 
       - name: Auditar postura de seguridad IaC con Checkov
-        uses: bridgecrewio/checkov-action@v12
+        uses: bridgecrewio/checkov-action@fbad74212186c2f7e34d7c9ca11520926da12d14 # v12
         with:
           file: infra/template.yaml
           framework: cloudformation
@@ -77,7 +80,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout del repositorio
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Construir imagenes endurecidas una sola vez (build once)
         run: |
@@ -90,15 +93,27 @@ jobs:
             --build-arg GIT_SHA="${GITHUB_SHA}" \
             -t "logixpay-api:${GITHUB_SHA}" ./backend
 
-      - name: Escanear imagen LogixPortal con Trivy imagen oficial fija (CRITICAL exit-code 1)
+      - name: Registrar version de Trivy y base de vulnerabilidades (DB)
         run: |
+          docker run --rm "${TRIVY_IMAGE}" --version
+
+      - name: Escanear LogixPortal con Trivy digest fijo (CRITICAL bloqueante + reporte transparente sin filtro unfixed)
+        run: |
+          echo "=== Gate bloqueante: CRITICAL con parche disponible ==="
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "${TRIVY_IMAGE}" image \
             --severity CRITICAL --exit-code 1 --ignore-unfixed --format table "logixportal:${GITHUB_SHA}"
+          echo "=== Reporte transparente informativo: HIGH y CRITICAL incluyendo unfixed ==="
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "${TRIVY_IMAGE}" image \
+            --severity HIGH,CRITICAL --exit-code 0 --format table "logixportal:${GITHUB_SHA}"
 
-      - name: Escanear imagen LogixPay-API con Trivy imagen oficial fija (CRITICAL exit-code 1)
+      - name: Escanear LogixPay-API con Trivy digest fijo (CRITICAL bloqueante + reporte transparente sin filtro unfixed)
         run: |
+          echo "=== Gate bloqueante: CRITICAL con parche disponible ==="
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "${TRIVY_IMAGE}" image \
             --severity CRITICAL --exit-code 1 --ignore-unfixed --format table "logixpay-api:${GITHUB_SHA}"
+          echo "=== Reporte transparente informativo: HIGH y CRITICAL incluyendo unfixed ==="
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "${TRIVY_IMAGE}" image \
+            --severity HIGH,CRITICAL --exit-code 0 --format table "logixpay-api:${GITHUB_SHA}"
 
       - name: Empaquetar exactamente las imagenes escaneadas como artefacto inmutable
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -108,17 +123,19 @@ jobs:
           docker save "logixpay-api:${GITHUB_SHA}" -o dist/logixpay-api.tar
           docker inspect --format='{{.Id}}' "logixportal:${GITHUB_SHA}" > dist/logixportal.image_id
           docker inspect --format='{{.Id}}' "logixpay-api:${GITHUB_SHA}" > dist/logixpay-api.image_id
+          echo "Scanned FE Image ID: $(cat dist/logixportal.image_id)"
+          echo "Scanned BE Image ID: $(cat dist/logixpay-api.image_id)"
 
       - name: Subir artefacto de imagenes escaneadas para deploy
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: scanned-docker-images
           path: dist/
           retention-days: 1
 
   # ============================================================================
-  # JOB 4: PUBLICAR MISMO DIGEST EN ECR INMUTABLE + CFN + ROLLING UPDATE SSM
+  # JOB 4: VERIFICACION DE IDENTIDAD + ECR INMUTABLE + CFN + ROLLING UPDATE ZERO-DOWNTIME
   # ============================================================================
   deploy-aws:
     name: "Deploy - ECR Inmutable + CloudFormation + Rolling Update SSM"
@@ -127,16 +144,16 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     steps:
       - name: Checkout del repositorio
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Descargar exactamente las imagenes escaneadas por Trivy
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: scanned-docker-images
           path: dist/
 
       - name: Configurar credenciales temporales AWS Academy (Secrets)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -166,9 +183,9 @@ jobs:
 
       - name: Iniciar sesion en Amazon ECR
         id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2
 
-      - name: Cargar imagenes escaneadas, publicar en ECR y extraer digest sha256 exacto
+      - name: Verificar identidad de imagenes escaneadas, publicar de forma idempotente en ECR y registrar SSM
         id: push-immutable
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
@@ -176,49 +193,156 @@ jobs:
           docker load -i dist/logixportal.tar
           docker load -i dist/logixpay-api.tar
 
+          SCANNED_FE_ID=$(cat dist/logixportal.image_id)
+          SCANNED_BE_ID=$(cat dist/logixpay-api.image_id)
+          LOADED_FE_ID=$(docker inspect --format='{{.Id}}' "logixportal:${GITHUB_SHA}")
+          LOADED_BE_ID=$(docker inspect --format='{{.Id}}' "logixpay-api:${GITHUB_SHA}")
+
+          echo "Verificacion FE: scanned=${SCANNED_FE_ID} loaded=${LOADED_FE_ID}"
+          echo "Verificacion BE: scanned=${SCANNED_BE_ID} loaded=${LOADED_BE_ID}"
+          if [ "$SCANNED_FE_ID" != "$LOADED_FE_ID" ]; then
+            echo "ERROR: Image ID cargado de LogixPortal difiere del escaneado por Trivy!"
+            exit 1
+          fi
+          if [ "$SCANNED_BE_ID" != "$LOADED_BE_ID" ]; then
+            echo "ERROR: Image ID cargado de LogixPay-API difiere del escaneado por Trivy!"
+            exit 1
+          fi
+
           FE_TAG="${ECR_REGISTRY}/${ECR_FRONTEND_REPO}:${GITHUB_SHA}"
           BE_TAG="${ECR_REGISTRY}/${ECR_BACKEND_REPO}:${GITHUB_SHA}"
-          docker tag "logixportal:${GITHUB_SHA}" "$FE_TAG"
-          docker tag "logixpay-api:${GITHUB_SHA}" "$BE_TAG"
-          docker push "$FE_TAG"
-          docker push "$BE_TAG"
+
+          # Publicacion idempotente para repositorios ECR IMMUTABLE (soporta reintentos sin error ImageTagAlreadyExistsException)
+          if aws ecr describe-images --repository-name "$ECR_FRONTEND_REPO" --image-ids imageTag="${GITHUB_SHA}" >/dev/null 2>&1; then
+            echo "Tag inmutable FE ${GITHUB_SHA} ya existe en ECR; reutilizando digest publicado."
+          else
+            docker tag "logixportal:${GITHUB_SHA}" "$FE_TAG"
+            docker push "$FE_TAG"
+          fi
+
+          if aws ecr describe-images --repository-name "$ECR_BACKEND_REPO" --image-ids imageTag="${GITHUB_SHA}" >/dev/null 2>&1; then
+            echo "Tag inmutable BE ${GITHUB_SHA} ya existe en ECR; reutilizando digest publicado."
+          else
+            docker tag "logixpay-api:${GITHUB_SHA}" "$BE_TAG"
+            docker push "$BE_TAG"
+          fi
 
           FE_DIGEST=$(aws ecr describe-images --repository-name "$ECR_FRONTEND_REPO" --image-ids imageTag="${GITHUB_SHA}" --query "imageDetails[0].imageDigest" --output text)
           BE_DIGEST=$(aws ecr describe-images --repository-name "$ECR_BACKEND_REPO" --image-ids imageTag="${GITHUB_SHA}" --query "imageDetails[0].imageDigest" --output text)
 
           FE_IMMUTABLE="${ECR_REGISTRY}/${ECR_FRONTEND_REPO}@${FE_DIGEST}"
           BE_IMMUTABLE="${ECR_REGISTRY}/${ECR_BACKEND_REPO}@${BE_DIGEST}"
+
+          aws ssm put-parameter --name "/finlogix/prod/frontend-uri" --value "$FE_IMMUTABLE" --type "String" --overwrite
+          aws ssm put-parameter --name "/finlogix/prod/backend-uri" --value "$BE_IMMUTABLE" --type "String" --overwrite
+
           echo "Frontend digest inmutable: $FE_IMMUTABLE"
           echo "Backend digest inmutable:  $BE_IMMUTABLE"
           echo "frontend_uri=$FE_IMMUTABLE" >> "$GITHUB_OUTPUT"
           echo "backend_uri=$BE_IMMUTABLE" >> "$GITHUB_OUTPUT"
           echo "fe_digest=$FE_DIGEST" >> "$GITHUB_OUTPUT"
           echo "be_digest=$BE_DIGEST" >> "$GITHUB_OUTPUT"
+          echo "scanned_fe_id=$SCANNED_FE_ID" >> "$GITHUB_OUTPUT"
+          echo "scanned_be_id=$SCANNED_BE_ID" >> "$GITHUB_OUTPUT"
 
-      - name: Desplegar stack Multi-AZ con AWS CloudFormation
+      - name: Desplegar stack Multi-AZ con AWS CloudFormation (UserData estatico sin reinicios en futuros releases)
         run: |
           aws cloudformation deploy \
             --stack-name "$STACK_NAME" \
             --template-file infra/template.yaml \
             --no-fail-on-empty-changeset \
             --parameter-overrides \
-              FrontendImageUri="${{ steps.push-immutable.outputs.frontend_uri }}" \
-              BackendImageUri="${{ steps.push-immutable.outputs.backend_uri }}" \
               ExistingInstanceProfileName="LabInstanceProfile"
 
-      - name: Actualizacion continua (rolling update) via SSM Run Command y verificacion de digest
+      - name: Actualizacion continua zero-downtime via SSM con verificacion estricta de digest y salud ALB por nodo
+        id: rolling-update
         env:
           FE_URI: ${{ steps.push-immutable.outputs.frontend_uri }}
           BE_URI: ${{ steps.push-immutable.outputs.backend_uri }}
+          FE_DIGEST: ${{ steps.push-immutable.outputs.fe_digest }}
+          BE_DIGEST: ${{ steps.push-immutable.outputs.be_digest }}
+          SCANNED_FE_ID: ${{ steps.push-immutable.outputs.scanned_fe_id }}
+          SCANNED_BE_ID: ${{ steps.push-immutable.outputs.scanned_be_id }}
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: |
           NODE_A=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='AppNodeAId'].OutputValue" --output text)
           NODE_B=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='AppNodeBId'].OutputValue" --output text)
+          export ARTIFACTS_BUCKET=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ArtifactsBucketName'].OutputValue" --output text)
+          FE_TG_ARN=$(aws elbv2 describe-target-groups --names "finlogix-austral-fe-tg" --query "TargetGroups[0].TargetGroupArn" --output text)
+          API_TG_ARN=$(aws elbv2 describe-target-groups --names "finlogix-austral-api-tg" --query "TargetGroups[0].TargetGroupArn" --output text)
+
+          cat <<'PYEOF' > /tmp/build_ssm_params.py
+          import json, os
+          cmds = [
+              "set -euxo pipefail",
+              f"aws ecr get-login-password --region {os.environ['AWS_REGION']} | docker login --username AWS --password-stdin {os.environ['ECR_REGISTRY']}",
+              f"docker pull {os.environ['BE_URI']}",
+              f"docker pull {os.environ['FE_URI']}",
+              "docker rm -f logixpay-api logixportal || true",
+              (
+                  "docker run -d --name logixpay-api --restart unless-stopped "
+                  "--read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m "
+                  "--cap-drop=ALL --security-opt=no-new-privileges:true -p 8000:8000 "
+                  f"-e AWS_REGION={os.environ['AWS_REGION']} "
+                  "-e CREDENTIALS_SECRET_NAME=finlogix/prod/credentials "
+                  "-e CLIENT_SECRET_NAME=finlogix/prod/client-credentials "
+                  "-e CLIENT2_SECRET_NAME=finlogix/prod/client2-credentials "
+                  "-e JWT_SECRET_NAME=finlogix/prod/jwt-key "
+                  "-e SSM_ISSUER_PARAM=/finlogix/prod/jwt-issuer "
+                  f"-e ARTIFACTS_BUCKET={os.environ['ARTIFACTS_BUCKET']} "
+                  f"{os.environ['BE_URI']}"
+              ),
+              (
+                  "docker run -d --name logixportal --restart unless-stopped "
+                  "--read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m "
+                  "--tmpfs /var/cache/nginx:rw,noexec,nosuid,size=64m "
+                  "--tmpfs /var/run:rw,noexec,nosuid,size=16m "
+                  "--cap-drop=ALL --security-opt=no-new-privileges:true -p 8080:8080 "
+                  f"{os.environ['FE_URI']}"
+              ),
+              "sleep 4",
+              "curl -sf http://127.0.0.1:8000/health",
+              "curl -sf http://127.0.0.1:8080/ >/dev/null",
+              "OBS_BE_ID=$(docker inspect --format='{{.Image}}' logixpay-api)",
+              "OBS_FE_ID=$(docker inspect --format='{{.Image}}' logixportal)",
+              "OBS_BE_DIGEST=$(docker image inspect --format='{{join .RepoDigests \",\"}}' \"$OBS_BE_ID\")",
+              "OBS_FE_DIGEST=$(docker image inspect --format='{{join .RepoDigests \",\"}}' \"$OBS_FE_ID\")",
+              "echo \"VERIFY_BE_ID=$OBS_BE_ID\"",
+              "echo \"VERIFY_FE_ID=$OBS_FE_ID\"",
+              "echo \"VERIFY_BE_DIGEST=$OBS_BE_DIGEST\"",
+              "echo \"VERIFY_FE_DIGEST=$OBS_FE_DIGEST\"",
+              f"test \"$OBS_BE_ID\" = \"{os.environ['SCANNED_BE_ID']}\"",
+              f"test \"$OBS_FE_ID\" = \"{os.environ['SCANNED_FE_ID']}\"",
+              f"echo \"$OBS_BE_DIGEST\" | grep -F \"{os.environ['BE_DIGEST']}\"",
+              f"echo \"$OBS_FE_DIGEST\" | grep -F \"{os.environ['FE_DIGEST']}\"",
+              "echo \"DIGEST_MATCH_OK=true\""
+          ]
+          with open("/tmp/ssm-params.json", "w") as f:
+              json.dump({"commands": cmds}, f)
+          PYEOF
+          python3 /tmp/build_ssm_params.py
+
+          wait_alb_healthy() {
+            local NODE_ID="$1"
+            echo "Esperando estado healthy en ALB (fe-tg :8080 y api-tg :8000) para $NODE_ID..."
+            for i in $(seq 1 30); do
+              FE_STATE=$(aws elbv2 describe-target-health --target-group-arn "$FE_TG_ARN" --targets "Id=${NODE_ID},Port=8080" --query "TargetHealthDescriptions[0].TargetHealth.State" --output text 2>/dev/null || echo "unknown")
+              API_STATE=$(aws elbv2 describe-target-health --target-group-arn "$API_TG_ARN" --targets "Id=${NODE_ID},Port=8000" --query "TargetHealthDescriptions[0].TargetHealth.State" --output text 2>/dev/null || echo "unknown")
+              echo "  [check $i/30] $NODE_ID -> fe-tg=$FE_STATE | api-tg=$API_STATE"
+              if [ "$FE_STATE" = "healthy" ] && [ "$API_STATE" = "healthy" ]; then
+                echo "OK: $NODE_ID saludable en ambos Target Groups del ALB."
+                return 0
+              fi
+              sleep 5
+            done
+            echo "ERROR: $NODE_ID no alcanzo estado healthy en ambos Target Groups del ALB."
+            exit 1
+          }
 
           update_node() {
             local NODE_ID="$1"
             echo "=== Actualizando nodo $NODE_ID por SSM Run Command ==="
-            for i in $(seq 1 20); do
+            for i in $(seq 1 30); do
               STATUS=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$NODE_ID" --query "InstanceInformationList[0].PingStatus" --output text 2>/dev/null || echo "None")
               if [ "$STATUS" = "Online" ]; then break; fi
               sleep 6
@@ -226,24 +350,15 @@ jobs:
             CMD_ID=$(aws ssm send-command \
               --instance-ids "$NODE_ID" \
               --document-name "AWS-RunShellScript" \
-              --parameters "commands=[
-                \"set -euxo pipefail\",
-                \"aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS --password-stdin ${ECR_REGISTRY}\",
-                \"docker pull ${BE_URI}\",
-                \"docker pull ${FE_URI}\",
-                \"docker rm -f logixpay-api logixportal || true\",
-                \"docker run -d --name logixpay-api --restart unless-stopped --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop=ALL --security-opt=no-new-privileges:true -p 8000:8000 -e AWS_REGION=${AWS_REGION} -e CREDENTIALS_SECRET_NAME=finlogix/prod/credentials -e CLIENT_SECRET_NAME=finlogix/prod/client-credentials -e JWT_SECRET_NAME=finlogix/prod/jwt-key -e SSM_ISSUER_PARAM=/finlogix/prod/jwt-issuer ${BE_URI}\",
-                \"docker run -d --name logixportal --restart unless-stopped --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --tmpfs /var/cache/nginx:rw,noexec,nosuid,size=64m --tmpfs /var/run:rw,noexec,nosuid,size=16m --cap-drop=ALL --security-opt=no-new-privileges:true -p 8080:8080 ${FE_URI}\",
-                \"sleep 5\",
-                \"curl -sf http://127.0.0.1:8000/health\",
-                \"docker inspect --format='{{.Name}} -> {{.Image}} ({{index .RepoDigests 0}})' logixpay-api logixportal || docker ps --format '{{.Names}} {{.Image}} {{.Status}}'\"
-              ]" \
+              --parameters "file:///tmp/ssm-params.json" \
               --query "Command.CommandId" --output text)
-            for i in $(seq 1 20); do
+            echo "SSM CommandId ($NODE_ID): $CMD_ID"
+            for i in $(seq 1 25); do
               sleep 5
               RES=$(aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$NODE_ID" --query "Status" --output text 2>/dev/null || echo "Pending")
               if [ "$RES" = "Success" ]; then
                 aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$NODE_ID" --query "StandardOutputContent" --output text
+                wait_alb_healthy "$NODE_ID"
                 return 0
               elif [ "$RES" = "Failed" ] || [ "$RES" = "TimedOut" ]; then
                 aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$NODE_ID" --query "StandardErrorContent" --output text
@@ -255,14 +370,20 @@ jobs:
 
           update_node "$NODE_A"
           update_node "$NODE_B"
+          echo "node_a=$NODE_A" >> "$GITHUB_OUTPUT"
+          echo "node_b=$NODE_B" >> "$GITHUB_OUTPUT"
 
-      - name: Verificar Target Groups saludables y respaldar manifiesto inmutable en S3
+      - name: Verificar 4 targets saludables en ALB y respaldar manifiesto de trazabilidad verificada en S3
         run: |
-          sleep 20
           for TG_NAME in finlogix-austral-fe-tg finlogix-austral-api-tg; do
             TG_ARN=$(aws elbv2 describe-target-groups --names "$TG_NAME" --query "TargetGroups[0].TargetGroupArn" --output text)
             echo "=== Target Group: $TG_NAME ==="
             aws elbv2 describe-target-health --target-group-arn "$TG_ARN" --query "TargetHealthDescriptions[].{Target:Target.Id,Port:Target.Port,State:TargetHealth.State}" --output table
+            UNHEALTHY=$(aws elbv2 describe-target-health --target-group-arn "$TG_ARN" --query "length(TargetHealthDescriptions[?TargetHealth.State!='healthy'])" --output text)
+            if [ "$UNHEALTHY" != "0" ]; then
+              echo "ERROR: $TG_NAME tiene $UNHEALTHY target(s) no saludables."
+              exit 1
+            fi
           done
 
           ALB_DNS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ALBDnsName'].OutputValue" --output text)
@@ -273,8 +394,23 @@ jobs:
           {
             "commit": "${GITHUB_SHA}",
             "app_version": "${APP_VERSION}",
+            "github_run_id": "${GITHUB_RUN_ID}",
+            "scanned_image_ids": {
+              "frontend": "${{ steps.push-immutable.outputs.scanned_fe_id }}",
+              "backend": "${{ steps.push-immutable.outputs.scanned_be_id }}"
+            },
+            "verified_ecr_digests": {
+              "frontend": "${{ steps.push-immutable.outputs.fe_digest }}",
+              "backend": "${{ steps.push-immutable.outputs.be_digest }}"
+            },
             "frontend_image_uri": "${{ steps.push-immutable.outputs.frontend_uri }}",
             "backend_image_uri": "${{ steps.push-immutable.outputs.backend_uri }}",
+            "verified_nodes": [
+              "${{ steps.rolling-update.outputs.node_a }}",
+              "${{ steps.rolling-update.outputs.node_b }}"
+            ],
+            "end_to_end_digest_verified": true,
+            "all_four_alb_targets_healthy": true,
             "stack_name": "${STACK_NAME}",
             "alb_dns": "${ALB_DNS}",
             "deployed_at_utc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"

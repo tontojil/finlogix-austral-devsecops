@@ -1,6 +1,7 @@
 "use strict";
 
 let jwtToken = null;
+let sessionSeq = 0;
 
 function clearElement(el) {
   while (el.firstChild) {
@@ -31,8 +32,17 @@ async function checkHealth() {
 
 async function login() {
   const out = document.getElementById("authOut");
+  const wrap = document.getElementById("liqTableWrap");
+  const meta = document.getElementById("liqMeta");
   const username = document.getElementById("user").value.trim();
   const password = document.getElementById("pass").value;
+
+  // Invalida resultados previos y solicitudes en curso al cambiar de cuenta
+  sessionSeq += 1;
+  const currentSeq = sessionSeq;
+  clearElement(wrap);
+  meta.textContent = "Sesión actualizada. Presione 'Consultar liquidaciones' para cargar registros del usuario actual.";
+
   try {
     const res = await fetch("/api/v1/auth/login", {
       method: "POST",
@@ -40,6 +50,9 @@ async function login() {
       body: JSON.stringify({ username, password }),
     });
     const data = await res.json();
+    if (currentSeq !== sessionSeq) {
+      return;
+    }
     if (!res.ok) {
       jwtToken = null;
       out.textContent = `HTTP ${res.status}: ${data.detail || "No autorizado"}`;
@@ -48,26 +61,43 @@ async function login() {
     jwtToken = data.access_token;
     out.textContent = `Autenticado OK | Rol: ${data.role} | Tenant: ${data.tenant_id} | TTL ${data.expires_in_seconds}s | AZ: ${data.served_by.availability_zone}`;
   } catch (err) {
-    out.textContent = String(err);
+    if (currentSeq === sessionSeq) {
+      jwtToken = null;
+      out.textContent = String(err);
+    }
   }
 }
 
 async function logout() {
   const out = document.getElementById("authOut");
   const wrap = document.getElementById("liqTableWrap");
-  if (jwtToken) {
-    try {
-      await fetch("/api/v1/auth/logout", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${jwtToken}` },
-      });
-    } catch (_) {
-      // Continuar limpieza local de sesión
-    }
-  }
-  jwtToken = null;
-  out.textContent = "Sesión cerrada y token revocado en servidor (NIST AC-12).";
+  const meta = document.getElementById("liqMeta");
+  sessionSeq += 1;
   clearElement(wrap);
+  meta.textContent = "Requiere JWT válido y aplica aislamiento por rol y tenant (NIST IA-2 / AC-3).";
+
+  const tokenToRevoke = jwtToken;
+  jwtToken = null;
+
+  if (!tokenToRevoke) {
+    out.textContent = "No existía sesión activa en el navegador.";
+    return;
+  }
+
+  try {
+    const res = await fetch("/api/v1/auth/logout", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokenToRevoke}` },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      out.textContent = `Sesión cerrada y token revocado en almacén compartido (jti: ${data.revoked_jti || "ok"}).`;
+    } else {
+      out.textContent = `Sesión eliminada localmente, pero el servidor respondió HTTP ${res.status}: ${data.detail || "error al revocar"}.`;
+    }
+  } catch (err) {
+    out.textContent = `Sesión eliminada localmente; error de red al notificar revocación al servidor: ${String(err)}`;
+  }
 }
 
 function renderTable(wrap, rowsData) {
@@ -110,10 +140,14 @@ function renderTable(wrap, rowsData) {
 async function loadLiquidaciones() {
   const meta = document.getElementById("liqMeta");
   const wrap = document.getElementById("liqTableWrap");
+  const reqSeq = sessionSeq;
   const headers = jwtToken ? { Authorization: `Bearer ${jwtToken}` } : {};
   try {
     const res = await fetch("/api/v1/liquidaciones", { headers });
     const data = await res.json();
+    if (reqSeq !== sessionSeq) {
+      return;
+    }
     if (!res.ok) {
       meta.textContent = `Acceso denegado (HTTP ${res.status}): ${data.detail || "No autorizado"}`;
       clearElement(wrap);
@@ -122,7 +156,9 @@ async function loadLiquidaciones() {
     meta.textContent = `Usuario: ${data.authenticated_user} | Rol: ${data.role} | Tenant: ${data.tenant_id} | Registros visibles: ${data.total} | Nodo: ${data.served_by.availability_zone} (${data.served_by.instance_id})`;
     renderTable(wrap, data.liquidaciones);
   } catch (err) {
-    meta.textContent = String(err);
+    if (reqSeq === sessionSeq) {
+      meta.textContent = String(err);
+    }
   }
 }
 
