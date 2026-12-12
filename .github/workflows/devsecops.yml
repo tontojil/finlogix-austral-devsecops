@@ -25,7 +25,7 @@ env:
   STACK_NAME: finlogix-austral-prod
   ECR_FRONTEND_REPO: finlogix/logixportal
   ECR_BACKEND_REPO: finlogix/logixpay-api
-  APP_VERSION: "2.3.0"
+  APP_VERSION: "2.4.0"
   GITLEAKS_VERSION: "8.21.2"
   TRIVY_IMAGE: "aquasec/trivy:0.58.2@sha256:665030f4d33a82c1e8d9d5e0453365842236723c1ee5cc3becca698268e66a56"
   CFN_LINT_VERSION: "1.63.0"
@@ -163,7 +163,7 @@ jobs:
   # JOB 4: SERIALIZADO + ECR INMUTABLE + CFN (PROXY TIER) + ROLLING UPDATE + ROLLBACK
   # ============================================================================
   deploy-aws:
-    name: "Deploy - ECR Inmutable + CFN Proxy Tier + Rolling Update y Rollback"
+    name: "Deploy - ECR Inmutable + CFN Multi-AZ + Drenaje ALB y Rollback"
     runs-on: ubuntu-latest
     concurrency:
       group: deploy-finlogix-austral-prod
@@ -268,7 +268,7 @@ jobs:
           echo "scanned_fe_id=$SCANNED_FE_ID" >> "$GITHUB_OUTPUT"
           echo "scanned_be_id=$SCANNED_BE_ID" >> "$GITHUB_OUTPUT"
 
-      - name: Desplegar stack Multi-AZ con AWS CloudFormation (Proxy Tier + Revocations Bucket)
+      - name: Desplegar stack Multi-AZ con AWS CloudFormation (Topologia Oficial + Revocations Bucket)
         run: |
           aws cloudformation deploy \
             --stack-name "$STACK_NAME" \
@@ -277,7 +277,7 @@ jobs:
             --parameter-overrides \
               ExistingInstanceProfileName="LabInstanceProfile"
 
-      - name: Rolling update en nodos de aplicacion detras de proxies redundantes (con rollback automatico)
+      - name: Rolling update con drenaje ALB planificado y rollback automatico verificable
         id: rolling-update
         env:
           FE_URI: ${{ steps.push-immutable.outputs.frontend_uri }}
@@ -291,10 +291,8 @@ jobs:
         run: |
           NODE_A=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='AppNodeAId'].OutputValue" --output text)
           NODE_B=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='AppNodeBId'].OutputValue" --output text)
-          PROXY_A=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ProxyNodeAId'].OutputValue" --output text)
-          PROXY_B=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ProxyNodeBId'].OutputValue" --output text)
-          NODE_A_IP=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='AppNodeAPrivateIp'].OutputValue" --output text)
-          NODE_B_IP=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='AppNodeBPrivateIp'].OutputValue" --output text)
+          FE_TG_ARN=$(aws elbv2 describe-target-groups --names "finlogix-austral-fe-tg" --query "TargetGroups[0].TargetGroupArn" --output text)
+          API_TG_ARN=$(aws elbv2 describe-target-groups --names "finlogix-austral-api-tg" --query "TargetGroups[0].TargetGroupArn" --output text)
           export ARTIFACTS_BUCKET=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='ArtifactsBucketName'].OutputValue" --output text)
           export REVOCATIONS_BUCKET=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='RevocationsBucketName'].OutputValue" --output text)
 
@@ -395,92 +393,42 @@ jobs:
             return 1
           }
 
-          sync_proxy_node() {
-            local PID="$1"
-            local PAZ="$2"
-            python3 - "/tmp/ssm-proxy-${PAZ}.json" "$NODE_A_IP" "$NODE_B_IP" "$PAZ" <<'PYEOF'
-          import base64, json, sys, textwrap
-          out_json, ip_a, ip_b, paz = sys.argv[1:5]
-          conf = textwrap.dedent(f"""\
-              log_format upstream_audit '$time_iso8601 $request_method $uri status=$status upstream_addr=$upstream_addr upstream_status=$upstream_status rt=$upstream_response_time';
-              upstream app_frontend {{
-                server {ip_a}:8080 max_fails=1 fail_timeout=8s;
-                server {ip_b}:8080 max_fails=1 fail_timeout=8s;
-                keepalive 16;
-              }}
-              upstream app_backend {{
-                server {ip_a}:8000 max_fails=1 fail_timeout=8s;
-                server {ip_b}:8000 max_fails=1 fail_timeout=8s;
-                keepalive 16;
-              }}
-              server {{
-                listen 8080;
-                access_log /dev/stdout upstream_audit;
-                location / {{
-                  proxy_pass http://app_frontend;
-                  proxy_http_version 1.1;
-                  proxy_set_header Connection "";
-                  proxy_set_header Host $host;
-                  proxy_connect_timeout 1s;
-                  proxy_read_timeout 2500ms;
-                  proxy_send_timeout 2500ms;
-                  proxy_next_upstream error timeout invalid_header http_502 http_503 http_504;
-                  proxy_next_upstream_tries 2;
-                  add_header X-FinLogix-Proxy-AZ "{paz}" always;
-                }}
-              }}
-              server {{
-                listen 8000;
-                access_log /dev/stdout upstream_audit;
-                location / {{
-                  proxy_pass http://app_backend;
-                  proxy_http_version 1.1;
-                  proxy_set_header Connection "";
-                  proxy_set_header Host $host;
-                  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-                  proxy_connect_timeout 1s;
-                  proxy_read_timeout 3s;
-                  proxy_send_timeout 3s;
-                  proxy_next_upstream error timeout invalid_header http_502 http_503 http_504;
-                  proxy_next_upstream_tries 2;
-                  add_header X-FinLogix-Proxy-AZ "{paz}" always;
-                }}
-              }}
-          """)
-          b64 = base64.b64encode(conf.encode()).decode()
-          cmds = [
-              "set -euxo pipefail",
-              "mkdir -p /etc/finlogix-proxy",
-              f"echo '{b64}' | base64 -d > /etc/finlogix-proxy/default.conf.new",
-              "if ! cmp -s /etc/finlogix-proxy/default.conf.new /etc/finlogix-proxy/default.conf 2>/dev/null || ! docker inspect -f '{{.State.Running}}' finlogix-ingress-proxy 2>/dev/null | grep -qx true; then "
-              "mv /etc/finlogix-proxy/default.conf.new /etc/finlogix-proxy/default.conf; chmod 644 /etc/finlogix-proxy/default.conf; "
-              "docker rm -f finlogix-ingress-proxy || true; "
-              "docker run -d --name finlogix-ingress-proxy --restart unless-stopped "
-              "--read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m "
-              "--tmpfs /var/cache/nginx:rw,noexec,nosuid,size=64m "
-              "--tmpfs /var/run:rw,noexec,nosuid,size=16m "
-              "--cap-drop=ALL --security-opt=no-new-privileges:true "
-              "-p 8080:8080 -p 8000:8000 "
-              "-v /etc/finlogix-proxy/default.conf:/etc/nginx/conf.d/default.conf:ro "
-              "nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0; "
-              "sleep 3; else rm -f /etc/finlogix-proxy/default.conf.new; echo 'PROXY_ALREADY_SYNCED=true'; fi",
-              "docker exec finlogix-ingress-proxy nginx -t",
-              "curl -sf http://127.0.0.1:8000/health",
-          ]
-          with open(out_json, "w") as f:
-              json.dump({"commands": cmds}, f)
-          PYEOF
-            run_ssm_file "$PID" "/tmp/ssm-proxy-${PAZ}.json"
+          wait_target_state() {
+            local TG_ARN="$1"
+            local NODE_ID="$2"
+            local PORT="$3"
+            local WANT="$4"
+            for i in $(seq 1 35); do
+              ST=$(aws elbv2 describe-target-health --target-group-arn "$TG_ARN" --targets "Id=$NODE_ID,Port=$PORT" --query "TargetHealthDescriptions[0].TargetHealth.State" --output text 2>/dev/null || echo "unknown")
+              echo "  [wait $NODE_ID:$PORT -> $WANT] actual=$ST ($i/35)"
+              if [ "$ST" = "$WANT" ]; then return 0; fi
+              sleep 3
+            done
+            return 1
           }
 
-          if [ "$SIMULATE_ROLLBACK" != "true" ]; then
-            echo "=== Sincronizando configuracion Nginx en proxies redundantes ($PROXY_A, $PROXY_B) ==="
-            sync_proxy_node "$PROXY_A" "us-east-1a"
-            sync_proxy_node "$PROXY_B" "us-east-1b"
-          fi
+          drain_node() {
+            local TARGET="$1"
+            local PEER="$2"
+            wait_target_state "$FE_TG_ARN" "$PEER" 8080 "healthy"
+            wait_target_state "$API_TG_ARN" "$PEER" 8000 "healthy"
+            aws elbv2 deregister-targets --target-group-arn "$FE_TG_ARN" --targets "Id=$TARGET,Port=8080"
+            aws elbv2 deregister-targets --target-group-arn "$API_TG_ARN" --targets "Id=$TARGET,Port=8000"
+            wait_target_state "$FE_TG_ARN" "$TARGET" 8080 "unused"
+            wait_target_state "$API_TG_ARN" "$TARGET" 8000 "unused"
+          }
+
+          register_node() {
+            local TARGET="$1"
+            aws elbv2 register-targets --target-group-arn "$FE_TG_ARN" --targets "Id=$TARGET,Port=8080"
+            aws elbv2 register-targets --target-group-arn "$API_TG_ARN" --targets "Id=$TARGET,Port=8000"
+            wait_target_state "$FE_TG_ARN" "$TARGET" 8080 "healthy"
+            wait_target_state "$API_TG_ARN" "$TARGET" 8000 "healthy"
+          }
 
           if [ "$SIMULATE_ROLLBACK" = "true" ]; then
-            echo "=== MODO ENSAYO CONTROLADO DE ROLLBACK AUTOMATICO EN $NODE_A ==="
+            echo "=== MODO ENSAYO CONTROLADO DE ROLLBACK AUTOMATICO CON DRENAJE ALB EN $NODE_A ==="
+            drain_node "$NODE_A" "$NODE_B"
             build_ssm_json "/tmp/ssm-fail.json" "$FE_URI" "$BE_URI" "$FE_DIGEST" "$BE_DIGEST" "true"
             if ! run_ssm_file "$NODE_A" "/tmp/ssm-fail.json"; then
               echo "FALLO DETECTADO EN $NODE_A -> EJECUTANDO ROLLBACK AUTOMATICO A DIGESTS PREVIOS VERIFICADOS..."
@@ -488,56 +436,58 @@ jobs:
               PREV_BE_DIG="${PREV_BE_URI##*@}"
               build_ssm_json "/tmp/ssm-rb.json" "$PREV_FE_URI" "$PREV_BE_URI" "$PREV_FE_DIG" "$PREV_BE_DIG" "false"
               run_ssm_file "$NODE_A" "/tmp/ssm-rb.json"
+              register_node "$NODE_A"
               echo "ROLLBACK_RECOVERY_OK=true | NodeA restaurado a ${PREV_BE_DIG} | NodeB ($NODE_B) no fue modificado."
             else
+              register_node "$NODE_A" || true
               echo "ERROR: el fallo simulado debia disparar rollback"
               exit 1
             fi
           else
             build_ssm_json "/tmp/ssm-new.json" "$FE_URI" "$BE_URI" "$FE_DIGEST" "$BE_DIGEST" "false"
-            for NODE_ID in "$NODE_A" "$NODE_B"; do
-              echo "=== Actualizando $NODE_ID detras de proxies redundantes ($PROXY_A, $PROXY_B) ==="
-              if ! run_ssm_file "$NODE_ID" "/tmp/ssm-new.json"; then
-                echo "ERROR en $NODE_ID: ejecutando rollback automatico a digests previos..."
+            for PAIR in "${NODE_A}:${NODE_B}" "${NODE_B}:${NODE_A}"; do
+              TARGET="${PAIR%%:*}"
+              PEER="${PAIR##*:}"
+              echo "=== Drenando y actualizando $TARGET (par sano: $PEER) ==="
+              drain_node "$TARGET" "$PEER"
+              if ! run_ssm_file "$TARGET" "/tmp/ssm-new.json"; then
+                echo "ERROR en $TARGET: ejecutando rollback automatico a digests previos..."
                 if [ -n "$PREV_FE_URI" ] && [ -n "$PREV_BE_URI" ]; then
                   PREV_FE_DIG="${PREV_FE_URI##*@}"
                   PREV_BE_DIG="${PREV_BE_URI##*@}"
                   build_ssm_json "/tmp/ssm-rb.json" "$PREV_FE_URI" "$PREV_BE_URI" "$PREV_FE_DIG" "$PREV_BE_DIG" "false"
-                  run_ssm_file "$NODE_ID" "/tmp/ssm-rb.json" || true
+                  run_ssm_file "$TARGET" "/tmp/ssm-rb.json" || true
+                  register_node "$TARGET" || true
                 fi
                 exit 1
               fi
-              echo "OK: $NODE_ID actualizado y verificado por digest + salud local."
-              sleep 6
+              register_node "$TARGET"
+              echo "OK: $TARGET actualizado, re-registrado y verificado por digest + salud ALB."
             done
           fi
 
           echo "node_a=$NODE_A" >> "$GITHUB_OUTPUT"
           echo "node_b=$NODE_B" >> "$GITHUB_OUTPUT"
-          echo "proxy_a=$PROXY_A" >> "$GITHUB_OUTPUT"
-          echo "proxy_b=$PROXY_B" >> "$GITHUB_OUTPUT"
 
-      - name: Verificar Proxies healthy en ALB, smoke test autenticado y promover SSM + manifiesto S3
+      - name: Verificar 2 AppNodes healthy en ALB, smoke test autenticado y promover SSM + manifiesto S3
         env:
           NODE_A: ${{ steps.rolling-update.outputs.node_a }}
           NODE_B: ${{ steps.rolling-update.outputs.node_b }}
-          PROXY_A: ${{ steps.rolling-update.outputs.proxy_a }}
-          PROXY_B: ${{ steps.rolling-update.outputs.proxy_b }}
           FE_URI: ${{ steps.push-immutable.outputs.frontend_uri }}
           BE_URI: ${{ steps.push-immutable.outputs.backend_uri }}
           PREV_FE_URI: ${{ steps.push-immutable.outputs.prev_frontend_uri }}
           PREV_BE_URI: ${{ steps.push-immutable.outputs.prev_backend_uri }}
           SIMULATE_ROLLBACK: ${{ inputs.simulate_rollback_test || false }}
         run: |
-          EXPECTED_PROXIES=$(printf "%s\n%s\n" "$PROXY_A" "$PROXY_B" | sort | tr '\n' '\t' | sed 's/\t$//')
+          EXPECTED_NODES=$(printf "%s\n%s\n" "$NODE_A" "$NODE_B" | sort | tr '\n' '\t' | sed 's/\t$//')
           for TG_NAME in finlogix-austral-fe-tg finlogix-austral-api-tg; do
             TG_ARN=$(aws elbv2 describe-target-groups --names "$TG_NAME" --query "TargetGroups[0].TargetGroupArn" --output text)
-            echo "=== Esperando 2 proxies exactos healthy en $TG_NAME ($EXPECTED_PROXIES) ==="
+            echo "=== Esperando 2 nodos exactos healthy en $TG_NAME ($EXPECTED_NODES) ==="
             OK=0
-            for i in $(seq 1 60); do
+            for i in $(seq 1 40); do
               HEALTHY_IDS=$(aws elbv2 describe-target-health --target-group-arn "$TG_ARN" --query "sort(TargetHealthDescriptions[?TargetHealth.State=='healthy'].Target.Id)" --output text)
-              echo "  [check $i/60] $TG_NAME healthy=[$HEALTHY_IDS]"
-              if [ "$HEALTHY_IDS" = "$EXPECTED_PROXIES" ]; then OK=1; break; fi
+              echo "  [check $i/40] $TG_NAME healthy=[$HEALTHY_IDS]"
+              if [ "$HEALTHY_IDS" = "$EXPECTED_NODES" ]; then OK=1; break; fi
               sleep 5
             done
             aws elbv2 describe-target-health --target-group-arn "$TG_ARN" --query "TargetHealthDescriptions[].{Target:Target.Id,Port:Target.Port,State:TargetHealth.State}" --output table
@@ -561,7 +511,7 @@ jobs:
           r2 = urllib.request.Request(f"http://{alb}/api/v1/liquidaciones", headers={"Authorization": f"Bearer {tok}"})
           with urllib.request.urlopen(r2, timeout=6) as resp:
               body = json.loads(resp.read())
-              print(f"Smoke test autenticado OK: total={body['total']} app_az={body['served_by']['availability_zone']} proxy_az={resp.headers.get('X-FinLogix-Proxy-AZ')}")
+              print(f"Smoke test autenticado OK: total={body['total']} app_az={body['served_by']['availability_zone']}")
               assert body["total"] == 3
           PYEOF
 
@@ -576,7 +526,7 @@ jobs:
             "untouched_peer_node": "${NODE_B}",
             "restored_frontend_uri": "${PREV_FE_URI}",
             "restored_backend_uri": "${PREV_BE_URI}",
-            "proxies_healthy": ["${PROXY_A}", "${PROXY_B}"],
+            "verified_app_nodes": ["${NODE_A}", "${NODE_B}"],
             "authenticated_smoke_test_ok": true,
             "verified_at_utc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           }
@@ -606,7 +556,6 @@ jobs:
               "backend": "${PREV_BE_URI}"
             },
             "verified_app_nodes": ["${NODE_A}", "${NODE_B}"],
-            "verified_proxy_nodes": ["${PROXY_A}", "${PROXY_B}"],
             "end_to_end_digest_verified": true,
             "authenticated_smoke_test_ok": true,
             "stack_name": "${STACK_NAME}",
