@@ -19,14 +19,14 @@ Proyecto integrador de la asignatura **Gestión de Seguridad de la Información 
    - **Gate 0 (`pytest`):** 4 pruebas funcionales y de fallos (`200`, `401`, `403`, `503`).
    - **Gate 1 (`Gitleaks v8.21.2`):** Escaneo de secretos (`--exit-code 1`).
    - **Gate 2 (`cfn-lint 1.63.0` + `Checkov 3.4.14`):** Auditoría sintáctica y de seguridad IaC (`40` aprobadas, `0` fallidas, `10` omitidas justificadas por AWS Academy).
-   - **Gate 3 (`Build-Once` + `Trivy 0.58.2@sha256:...`):** Reporte bloqueante `CRITICAL` + transparente `HIGH,CRITICAL` sin `--ignore-unfixed` + metadatos de base de vulnerabilidades.
-   - **Deploy AWS serializado (`concurrency`) + Drenaje ALB + Rollback verificable:** Verificación de artefacto y digest en ECR `IMMUTABLE`, drenaje controlado por nodo (`deregister -> unused -> SSM digest check -> register -> healthy`) logrando **0% de errores en despliegues y rollback automático** (`workflow_dispatch` `simulate_rollback_test=true`).
+   - **Gate 3 (`Build-Once` + `Trivy 0.58.2@sha256:...`):** Gate bloqueante `CRITICAL` con parche (`--ignore-unfixed --exit-code 1`) + reporte informativo `HIGH,CRITICAL` incluso sin parche (`--exit-code 0`, `0` hallazgos) + metadatos de base de vulnerabilidades.
+   - **Deploy AWS serializado (`concurrency`) + Drenaje ALB + Rollback verificable:** Verificación de artefacto y digest en ECR `IMMUTABLE`, drenaje controlado por nodo (`deregister -> unused -> SSM digest check -> register -> healthy`) y rollback automático probado ante fallo de SSM (`workflow_dispatch` `simulate_rollback_test=true`, `74/74 HTTP 200`, `0` errores).
 
 ## Evidencia reproducible (v2.4.0)
 
 - **Servicio desplegado (ALB público):** http://finlogix-austral-alb-918046497.us-east-1.elb.amazonaws.com/
 - **Despliegue verde `v2.4.0` (`48356d2`):** [Run `#48906270663`](https://github.com/tontojil/finlogix-austral-devsecops/actions/runs/48906270663)
 - **Prueba 1 Shift-Left rojo (`test/prueba1-shift-left-v24`, `e2a69f4`):** [Run `#48907246540`](https://github.com/tontojil/finlogix-austral-devsecops/actions/runs/48907246540)
-- **Ensayo controlado de rollback automático con drenaje ALB (`74/74 HTTP 200`, `0` errores):** [Run `#48907795585`](https://github.com/tontojil/finlogix-austral-devsecops/actions/runs/48907795585)
-- **Resumen depurado de pruebas en vivo (Policy Simulator `13/13`, rollback `74/74`, caída abrupta con convergencia `15,45 s`, 40 latencias y `AC-12` `5/5` por AZ):** [`evidencias/validation_v2_4_summary.json`](evidencias/validation_v2_4_summary.json)
-- **Evidencia visual directa de MFA/2FA (NIST `IA-2`):** [`evidencias/mfa_github_2fa.png`](evidencias/mfa_github_2fa.png)
+- **Ensayo controlado de rollback automático ante fallo de SSM (`74/74 HTTP 200`, `0` errores):** [Run `#48907795585`](https://github.com/tontojil/finlogix-austral-devsecops/actions/runs/48907795585)
+- **Resumen depurado y anonimizado de pruebas en vivo (Policy Simulator `13/13` sobre política objetivo, rollback `74/74`, caída abrupta `38/42` con recuperación desde `15,453 s`, CloudTrail `5/5` digests y `151/151` logs, 40 latencias y `AC-12` `5/5` por AZ):** [`evidencias/validation_v2_4_summary.json`](evidencias/validation_v2_4_summary.json)
+- **Evidencia visual directa de 2FA en cuenta GitHub (`IA-2` parcial; MFA federado AWS Academy pendiente de evidencia):** [`evidencias/mfa_github_2fa.png`](evidencias/mfa_github_2fa.png)

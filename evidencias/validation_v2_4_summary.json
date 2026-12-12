@@ -186,7 +186,7 @@
       ]
     },
     "aws_academy_labrole_audit": {
-      "caller_arn": "arn:aws:sts::508748654375:assumed-role/voclabs/user4197195=pablo.aros04@inacapmail.cl",
+      "caller_arn": "arn:aws:sts::508748654375:assumed-role/voclabs/operador-academy-user4197195",
       "labrole_attached_policies": [
         "c235048a5906676l17526690t1w508748654375-VocLabPolicy1-vFVczrcVLKOD",
         "c235048a5906676l17526690t1w508748654375-VocLabPolicy3-L7w36f6eu88g",
@@ -197,7 +197,7 @@
         "AmazonEKSWorkerNodePolicy"
       ],
       "create_role_probe_rc": 254,
-      "create_role_probe_stderr": "aws: [ERROR]: An error occurred (AccessDenied) when calling the CreateRole operation: User: arn:aws:sts::508748654375:assumed-role/voclabs/user4197195=pablo.aros04@inacapmail.cl is not authorized to perform: iam:CreateRole on resource: arn:aws:iam::508748654375:role/FinLogixLeastPrivProbeV24 because no identity-based policy allows the iam:CreateRole action. Go to https://us-east-1.console.aws.amazon.com/iam/home?region=us-east-1#/authorization-details/ehdpsex8f8s9dp8buq28dl7x2 for complete details, or call the GetRequestAuthorizationDetails API with the following authorization id: ehdpsex8f8s9dp8buq28dl7x2"
+      "create_role_probe_stderr": "aws: [ERROR]: An error occurred (AccessDenied) when calling the CreateRole operation: User: arn:aws:sts::508748654375:assumed-role/voclabs/operador-academy-user4197195 is not authorized to perform: iam:CreateRole on resource: arn:aws:iam::508748654375:role/FinLogixLeastPrivProbeV24 because no identity-based policy allows the iam:CreateRole action. Go to https://us-east-1.console.aws.amazon.com/iam/home?region=us-east-1#/authorization-details/ehdpsex8f8s9dp8buq28dl7x2 for complete details, or call the GetRequestAuthorizationDetails API with the following authorization id: ehdpsex8f8s9dp8buq28dl7x2"
     }
   },
   "ecr": [
@@ -1452,17 +1452,17 @@
   "audit_and_integrity": {
     "validate_logs_rc": 0,
     "validate_logs_summary_lines": [
-      "Validating log files for trail arn:aws:cloudtrail:us-east-1:508748654375:trail/finlogix-austral-trail between 2026-12-11T21:47:25Z and 2026-12-12T00:47:26Z",
-      "Results requested for 2026-12-11T21:47:25Z to 2026-12-12T00:47:26Z",
-      "Results found for 2026-12-11T21:47:25Z to 2026-12-11T23:50:53Z:",
-      "3/3 digest files valid",
-      "54/54 log files valid"
+      "Validating log files for trail arn:aws:cloudtrail:us-east-1:508748654375:trail/finlogix-austral-trail between 2026-12-11T21:47:25Z and 2026-12-12T02:30:25Z",
+      "Results requested for 2026-12-11T21:47:25Z to 2026-12-12T02:30:25Z",
+      "Results found for 2026-12-11T21:47:25Z to 2026-12-12T01:50:53Z:",
+      "5/5 digest files valid",
+      "151/151 log files valid"
     ],
     "cloudtrail_lookup_events": {
       "ExecuteChangeSet": {
         "event_id": "56370794-8be4-4f96-8188-cd8220851ba0",
         "event_time": "2026-12-11T21:32:17-03:00",
-        "username": "user4197195=pablo.aros04@inacapmail.cl",
+        "username": "operador-academy-user4197195",
         "resources": [
           "finlogix-austral-prod"
         ]
@@ -1470,7 +1470,7 @@
       "GetSecretValue": {
         "event_id": "0a00cfbb-3dc1-4639-828c-abf73c3d40e1",
         "event_time": "2026-12-11T21:45:13-03:00",
-        "username": "user4197195=pablo.aros04@inacapmail.cl",
+        "username": "operador-academy-user4197195",
         "resources": [
           "finlogix/prod/credentials"
         ]
@@ -1478,7 +1478,7 @@
       "StopInstances": {
         "event_id": "462a8ff7-5cc4-4561-a3d5-f1f774f7600b",
         "event_time": "2026-12-11T21:45:41-03:00",
-        "username": "user4197195=pablo.aros04@inacapmail.cl",
+        "username": "operador-academy-user4197195",
         "resources": [
           "i-0addf1d47a055f47a"
         ]
@@ -1486,7 +1486,7 @@
       "StartInstances": {
         "event_id": "27603895-b211-4c89-a684-f8fe125fd18f",
         "event_time": "2026-12-11T21:46:45-03:00",
-        "username": "user4197195=pablo.aros04@inacapmail.cl",
+        "username": "operador-academy-user4197195",
         "resources": [
           "i-0addf1d47a055f47a"
         ]
