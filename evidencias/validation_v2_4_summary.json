@@ -186,10 +186,18 @@
       ]
     },
     "aws_academy_labrole_audit": {
-      "caller_arn": "",
-      "labrole_attached_policies": [],
-      "create_role_probe_rc": null,
-      "create_role_probe_stderr": ""
+      "caller_arn": "arn:aws:sts::508748654375:assumed-role/voclabs/user4197195=pablo.aros04@inacapmail.cl",
+      "labrole_attached_policies": [
+        "c235048a5906676l17526690t1w508748654375-VocLabPolicy1-vFVczrcVLKOD",
+        "c235048a5906676l17526690t1w508748654375-VocLabPolicy3-L7w36f6eu88g",
+        "c235048a5906676l17526690t1w508748654375-VocLabPolicy2-G1iIobVkHRSq",
+        "AmazonSSMManagedInstanceCore",
+        "AmazonEKSClusterPolicy",
+        "AmazonEC2ContainerRegistryReadOnly",
+        "AmazonEKSWorkerNodePolicy"
+      ],
+      "create_role_probe_rc": 254,
+      "create_role_probe_stderr": "aws: [ERROR]: An error occurred (AccessDenied) when calling the CreateRole operation: User: arn:aws:sts::508748654375:assumed-role/voclabs/user4197195=pablo.aros04@inacapmail.cl is not authorized to perform: iam:CreateRole on resource: arn:aws:iam::508748654375:role/FinLogixLeastPrivProbeV24 because no identity-based policy allows the iam:CreateRole action. Go to https://us-east-1.console.aws.amazon.com/iam/home?region=us-east-1#/authorization-details/ehdpsex8f8s9dp8buq28dl7x2 for complete details, or call the GetRequestAuthorizationDetails API with the following authorization id: ehdpsex8f8s9dp8buq28dl7x2"
     }
   },
   "ecr": [
@@ -1476,12 +1484,11 @@
         ]
       },
       "StartInstances": {
-        "event_id": "cd7370cf-af27-401e-91b0-2cf0e8df1443",
-        "event_time": "2026-12-11T20:06:10-03:00",
-        "username": "exec6801496",
+        "event_id": "27603895-b211-4c89-a684-f8fe125fd18f",
+        "event_time": "2026-12-11T21:46:45-03:00",
+        "username": "user4197195=pablo.aros04@inacapmail.cl",
         "resources": [
-          "i-0ea98f2b98900184b",
-          "i-0a9d524a8caa8f9b8"
+          "i-0addf1d47a055f47a"
         ]
       }
     },

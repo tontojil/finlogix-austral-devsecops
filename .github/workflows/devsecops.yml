@@ -160,7 +160,7 @@ jobs:
           retention-days: 1
 
   # ============================================================================
-  # JOB 4: SERIALIZADO + ECR INMUTABLE + CFN (PROXY TIER) + ROLLING UPDATE + ROLLBACK
+  # JOB 4: SERIALIZADO + ECR INMUTABLE + CFN (ALB DIRECTO) + DRENAJE ALB + ROLLBACK
   # ============================================================================
   deploy-aws:
     name: "Deploy - ECR Inmutable + CFN Multi-AZ + Drenaje ALB y Rollback"

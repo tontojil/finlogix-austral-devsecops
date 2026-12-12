@@ -1,10 +1,10 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
-  FinLogix Austral SpA - Plataforma Multi-AZ Resiliente DevSecOps v2.3.0 (LogixPortal + LogixPay-API).
-  VPC 10.20.0.0/16 en 2 AZs con 2 NAT Gateways, S3 Gateway VPC Endpoint privado, ALB publico ->
-  capa de ingreso redundante Multi-AZ (ProxyNodeA/B con failover de lecturas idempotentes) ->
-  AppNodeA/B privados con Security Groups encadenados en 3 niveles, bucket S3 dedicado a revocaciones
-  con ciclo de vida 1 dia, 4 secretos KMS y CloudTrail con SourceArn.
+  FinLogix Austral SpA - Plataforma Multi-AZ Resiliente DevSecOps v2.4.0 (LogixPortal + LogixPay-API).
+  VPC 10.20.0.0/16 en 2 AZs con 1 NAT Gateway, S3 Gateway VPC Endpoint privado, ALB publico L7
+  enrutando directamente / y /api/* hacia AppNodeA/B privados con 2 Security Groups encadenados
+  (ALBSecurityGroup -> AppSecurityGroup), bucket S3 dedicado a revocaciones con ciclo de vida
+  de 1 dia, 4 secretos KMS y CloudTrail con SourceArn (42 recursos logicos).
 
 Parameters:
   ProjectName:
@@ -39,7 +39,7 @@ Parameters:
 
 Resources:
   # ============================================================================
-  # 1. RED SEGMENTADA MULTI-AZ CON REDUNDANCIA DE SALIDA (2 NAT GATEWAYS)
+  # 1. RED SEGMENTADA MULTI-AZ (1 NAT GATEWAY + S3 GATEWAY VPC ENDPOINT)
   # ============================================================================
   FinLogixVPC:
     Type: AWS::EC2::VPC
